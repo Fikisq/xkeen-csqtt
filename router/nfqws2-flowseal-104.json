@@ -1,0 +1,92 @@
+{
+  "id": "flowseal-104-reviewed",
+  "name": "Flowseal 1.10.4 · nfqws2",
+  "enabled": true,
+  "entries": [
+    {
+      "id": "fs104-005a38c33053",
+      "name": "Flowseal 1.10.4 · general (ALT)",
+      "args": "--filter-tcp=443\n--payload=tls_client_hello\n--lua-desync=fake:blob=fs_tls_google_104:tcp_ts_up:tcp_ts=-600000:ip_id=zero:repeats=6\n--lua-desync=fakedsplit:pos=2:pattern=0x00:tcp_ts_up:tcp_ts=-600000:ip_id=zero:repeats=6\n--new\n--filter-udp=443\n--payload=quic_initial\n--lua-desync=fake:blob=fs_quic_google_104:repeats=6\n"
+    },
+    {
+      "id": "fs104-c8fefe3692cf",
+      "name": "Flowseal 1.10.4 · general (ALT10)",
+      "args": "--filter-tcp=443\n--payload=tls_client_hello\n--lua-desync=fake:blob=fs_tls_google_104:tcp_ts_up:tcp_ts=-600000:ip_id=zero:repeats=6\n--new\n--filter-udp=443\n--payload=quic_initial\n--lua-desync=fake:blob=fs_quic_google_104:repeats=6\n"
+    },
+    {
+      "id": "fs104-44d47fdf496a",
+      "name": "Flowseal 1.10.4 · general (ALT11)",
+      "args": "--filter-tcp=443\n--payload=tls_client_hello\n--lua-desync=fake:blob=fs_tls_google_104:tcp_ts_up:tcp_ts=-600000:ip_id=zero:repeats=8\n--lua-desync=multisplit:pos=1:seqovl=681:tcp_ts_up:ip_id=zero:seqovl_pattern=fs_tls_google_104\n--new\n--filter-udp=443\n--payload=quic_initial\n--lua-desync=fake:blob=fs_quic_google_104:repeats=11\n"
+    },
+    {
+      "id": "fs104-d1bbd78df448",
+      "name": "Flowseal 1.10.4 · general (ALT12)",
+      "args": "--filter-tcp=443\n--payload=tls_client_hello\n--lua-desync=hostfakesplit:host=www.google.com:tcp_ts_up:tcp_ts=-600000:ip_id=zero:repeats=1\n--new\n--filter-udp=443\n--payload=quic_initial\n--lua-desync=fake:blob=fs_quic_google_104:repeats=11\n"
+    },
+    {
+      "id": "fs104-922ef6c731cd",
+      "name": "Flowseal 1.10.4 · general (ALT13)",
+      "args": "--filter-tcp=443\n--payload=tls_client_hello\n--lua-desync=hostfakesplit:host=www.google.com:tcp_ts_up:tcp_ts=-600000:repeats=1\n--new\n--filter-udp=443\n--payload=quic_initial\n--lua-desync=fake:blob=fs_quic_google_104:repeats=11\n"
+    },
+    {
+      "id": "fs104-0b911da0905e",
+      "name": "Flowseal 1.10.4 · general (ALT2)",
+      "args": "--filter-tcp=443\n--payload=tls_client_hello\n--lua-desync=multisplit:pos=2:seqovl=652:tcp_ts_up:ip_id=zero:seqovl_pattern=fs_tls_google_104\n--new\n--filter-udp=443\n--payload=quic_initial\n--lua-desync=fake:blob=fs_quic_google_104:repeats=6\n"
+    },
+    {
+      "id": "fs104-33491c31a442",
+      "name": "Flowseal 1.10.4 · general (ALT3)",
+      "args": "--filter-tcp=443\n--payload=tls_client_hello\n--lua-desync=fake:blob=fs_tls_google_104:tcp_ts_up:tcp_ts=-600000:ip_id=zero:repeats=1:tls_mod=rnd,dupsid,sni=www.google.com\n--lua-desync=hostfakesplit:host=www.google.com:altorder=1:tcp_ts_up:tcp_ts=-600000:ip_id=zero:repeats=1\n--new\n--filter-udp=443\n--payload=quic_initial\n--lua-desync=fake:blob=fs_quic_google_104:repeats=6\n"
+    },
+    {
+      "id": "fs104-5f85e2f80d60",
+      "name": "Flowseal 1.10.4 · general (ALT4)",
+      "args": "--filter-tcp=443\n--payload=tls_client_hello\n--lua-desync=fake:blob=fs_tls_google_104:tcp_ts_up:tcp_seq=1000:tcp_ack=-66000:ip_id=zero:repeats=6\n--lua-desync=multisplit:pos=2:seqovl=0:tcp_ts_up:ip_id=zero\n--new\n--filter-udp=443\n--payload=quic_initial\n--lua-desync=fake:blob=fs_quic_google_104:repeats=6\n"
+    },
+    {
+      "id": "fs104-ffc6b74f76e2",
+      "name": "Flowseal 1.10.4 · general (ALT6)",
+      "args": "--filter-tcp=443\n--payload=tls_client_hello\n--lua-desync=multisplit:pos=1:seqovl=681:tcp_ts_up:ip_id=zero:seqovl_pattern=fs_tls_google_104\n--new\n--filter-udp=443\n--payload=quic_initial\n--lua-desync=fake:blob=fs_quic_google_104:repeats=6\n"
+    },
+    {
+      "id": "fs104-a51ad2a60b4c",
+      "name": "Flowseal 1.10.4 · general (ALT7)",
+      "args": "--filter-tcp=443\n--payload=tls_client_hello\n--lua-desync=multisplit:pos=2,sniext+1:seqovl=679:tcp_ts_up:ip_id=zero:seqovl_pattern=fs_tls_google_104\n--new\n--filter-udp=443\n--payload=quic_initial\n--lua-desync=fake:blob=fs_quic_google_104:repeats=6\n"
+    },
+    {
+      "id": "fs104-4fd10aa509d9",
+      "name": "Flowseal 1.10.4 · general (ALT8)",
+      "args": "--filter-tcp=443\n--payload=tls_client_hello\n--lua-desync=fake:blob=fs_tls_google_104:tcp_ts_up:tcp_seq=2:tcp_ack=-66000:ip_id=zero:repeats=6\n--new\n--filter-udp=443\n--payload=quic_initial\n--lua-desync=fake:blob=fs_quic_google_104:repeats=6\n"
+    },
+    {
+      "id": "fs104-c2a75819ac85",
+      "name": "Flowseal 1.10.4 · general (ALT9)",
+      "args": "--filter-tcp=443\n--payload=tls_client_hello\n--lua-desync=hostfakesplit:host=www.google.com:tcp_ts_up:tcp_ts=-600000:ip_id=zero:repeats=4\n--new\n--filter-udp=443\n--payload=quic_initial\n--lua-desync=fake:blob=fs_quic_google_104:repeats=6\n"
+    },
+    {
+      "id": "fs104-c27966c7d5c2",
+      "name": "Flowseal 1.10.4 · general (FAKE TLS AUTO ALT)",
+      "args": "--filter-tcp=443\n--payload=tls_client_hello\n--lua-desync=fake:blob=fs_tls_google_104:tcp_ts_up:tcp_seq=2:tcp_ack=-66000:ip_id=zero:repeats=8:tls_mod=rnd,dupsid,sni=www.google.com\n--lua-desync=fakedsplit:pos=1:pattern=0x00:tcp_ts_up:tcp_seq=2:tcp_ack=-66000:ip_id=zero:repeats=8\n--new\n--filter-udp=443\n--payload=quic_initial\n--lua-desync=fake:blob=fs_quic_google_104:repeats=11\n"
+    },
+    {
+      "id": "fs104-3684eac66427",
+      "name": "Flowseal 1.10.4 · general (FAKE TLS AUTO ALT2)",
+      "args": "--filter-tcp=443\n--payload=tls_client_hello\n--lua-desync=fake:blob=fs_tls_google_104:tcp_ts_up:tcp_seq=10000000:tcp_ack=-66000:ip_id=zero:repeats=8:tls_mod=rnd,dupsid,sni=www.google.com\n--lua-desync=multisplit:pos=1:seqovl=681:tcp_ts_up:ip_id=zero:seqovl_pattern=fs_tls_google_104\n--new\n--filter-udp=443\n--payload=quic_initial\n--lua-desync=fake:blob=fs_quic_google_104:repeats=11\n"
+    },
+    {
+      "id": "fs104-d454dd7cb2ec",
+      "name": "Flowseal 1.10.4 · general (FAKE TLS AUTO ALT3)",
+      "args": "--filter-tcp=443\n--payload=tls_client_hello\n--lua-desync=fake:blob=fs_tls_google_104:tcp_ts_up:tcp_ts=-600000:ip_id=zero:repeats=8:tls_mod=rnd,dupsid,sni=www.google.com\n--lua-desync=multisplit:pos=1:seqovl=681:tcp_ts_up:ip_id=zero:seqovl_pattern=fs_tls_google_104\n--new\n--filter-udp=443\n--payload=quic_initial\n--lua-desync=fake:blob=fs_quic_google_104:repeats=11\n"
+    },
+    {
+      "id": "fs104-8673e372a435",
+      "name": "Flowseal 1.10.4 · general (FAKE TLS AUTO)",
+      "args": "--filter-tcp=443\n--payload=tls_client_hello\n--lua-desync=fake:blob=0x00000000:tcp_ts_up:tcp_seq=-10000:tcp_ack=-66000:ip_id=zero:repeats=11\n--lua-desync=fake:blob=fs_tls_google_104:tcp_ts_up:tcp_seq=-10000:tcp_ack=-66000:ip_id=zero:repeats=11:tls_mod=rnd,dupsid,sni=www.google.com\n--lua-desync=multidisorder_legacy:pos=1,midsld:seqovl=0:tcp_ts_up:ip_id=zero\n--new\n--filter-udp=443\n--payload=quic_initial\n--lua-desync=fake:blob=fs_quic_google_104:repeats=11\n"
+    },
+    {
+      "id": "fs104-84a8a099d105",
+      "name": "Flowseal 1.10.4 · general (SIMPLE FAKE)",
+      "args": "--filter-tcp=443\n--payload=tls_client_hello\n--lua-desync=hostfakesplit:host=www.google.com:tcp_ts_up:tcp_ts=-600000:ip_id=zero:repeats=1\n--new\n--filter-udp=443\n--payload=quic_initial\n--lua-desync=fake:blob=fs_quic_google_104:repeats=6\n"
+    }
+  ]
+}

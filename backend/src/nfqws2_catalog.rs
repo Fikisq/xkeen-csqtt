@@ -172,6 +172,7 @@ fn install_zapret_pack() -> Result<(), String> {
 pub(super) fn install_pack() -> Result<(), String> {
     install_zapret_pack()?;
     for (key,source) in [
+        ("flowseal-104-reviewed-v1",include_str!("../../router/nfqws2-flowseal-104.json")),
         ("own-v1",include_str!("../../router/nfqws2-own.json")),
         ("martinbacker-v1",include_str!("../../router/nfqws2-martinbacker.json")),
     ] {

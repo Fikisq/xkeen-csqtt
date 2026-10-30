@@ -12,7 +12,7 @@ owns_pid() {
     case "$1" in ''|*[!0-9]*) return 1 ;; esac
     [ -r "/proc/$1/cmdline" ] || return 1
     case "$(tr '\000' ' ' < "/proc/$1/cmdline")" in
-        *"$DIR/csqtt-client"*|*"$DIR/csqtt-run.sh"*|*"$DIR/csqtt-run-219.sh"*|*"$DIR/csqtt-run-250.sh"*) return 0 ;;
+        *"$DIR/csqtt-client"*|*"$DIR/csqtt-run.sh"*|*"$DIR/csqtt-run-219.sh"*|*"$DIR/csqtt-run-250.sh"*|*"$DIR/csqtt-run-253.sh"*) return 0 ;;
     esac
     return 1
 }
@@ -36,7 +36,7 @@ owns_dns_loop_pid() {
     case "$1" in ''|*[!0-9]*) return 1 ;; esac
     [ -r "/proc/$1/cmdline" ] || return 1
     case "$(tr '\000' ' ' < "/proc/$1/cmdline")" in
-        *"$DIR/csqtt-run-250.sh"*) return 0 ;;
+        *"$DIR/csqtt-run-250.sh"*|*"$DIR/csqtt-run-253.sh"*) return 0 ;;
     esac
     return 1
 }
@@ -50,6 +50,9 @@ case "$1" in
         case "$version" in
             2.1.9|2.1.9-router.*|2.1.9-router250.1|2.1.9-router250.2)
                 RUN_SCRIPT="$DIR/csqtt-run-219.sh"
+                ;;
+            2.5.3-apk-router)
+                RUN_SCRIPT="$DIR/csqtt-run-253.sh"
                 ;;
             2.5.0-apk-router)
                 RUN_SCRIPT="$DIR/csqtt-run-250.sh"
@@ -91,7 +94,7 @@ case "$1" in
                     wait "$WRITER" 2>/dev/null || true
                 else
                     case "$(tr '\000' ' ' < "/proc/$PID/cmdline")" in
-                        *"$DIR/csqtt-run-219.sh"*|*"$DIR/csqtt-run-250.sh"*) kill -TERM "$PID" 2>/dev/null ;;
+                        *"$DIR/csqtt-run-219.sh"*|*"$DIR/csqtt-run-250.sh"*|*"$DIR/csqtt-run-253.sh"*) kill -TERM "$PID" 2>/dev/null ;;
                         *) kill -INT "$PID" 2>/dev/null ;;
                     esac
                 fi

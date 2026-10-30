@@ -1,7 +1,7 @@
 export const DEFAULT_PING_TEST_URL = 'https://www.gstatic.com/generate_204'
 export const DEFAULT_PING_TEST_TIMEOUT = 5000
 
-export type ThemeMode = 'light' | 'dark' | 'auto'
+export type ThemeMode = 'light' | 'dark' | 'auto' | 'midnight'
 
 export interface Config {
   file: string

@@ -13,6 +13,7 @@ mod configs;
 mod controller;
 mod connection_diagnostics;
 mod csqtt;
+mod csqtt_link;
 mod csqtt_health;
 mod manual_hashes;
 mod wdtt_plus;
@@ -531,6 +532,7 @@ async fn main() {
     .route("/api/csqtt/turn-ping", post(csqtt::turn_ping))
     .route("/api/csqtt/captcha", post(csqtt::captcha_reply))
         .route("/api/csqtt/settings", get(csqtt::settings).put(csqtt::save_settings))
+        .route("/api/csqtt/parse-link", post(csqtt_link::parse_link))
         .route("/api/geo/upload", post(geo::upload_geo).layer(axum::extract::DefaultBodyLimit::max(32 * 1024 * 1024)))
         .route("/api/csqtt/manual-hashes", post(manual_hashes::csqtt))
         .route("/api/csqtt/restart", post(csqtt::restart))

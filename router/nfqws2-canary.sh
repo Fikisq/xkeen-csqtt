@@ -121,6 +121,9 @@ run_engine() {
         --lua-init="@$ROOT/nfqws2/lua/zapret-auto.lua.gz" \
         --blob="quic_initial:@$ROOT/nfqws2/blobs/quic_initial.bin" \
         --blob="tls_clienthello:@$ROOT/nfqws2/blobs/tls_clienthello.bin"
+    if [ -r "$ROOT/nfqws2/blobs/fs_quic_google_104.bin" ] && [ -r "$ROOT/nfqws2/blobs/fs_tls_google_104.bin" ]; then
+        set -- "$@" --blob="fs_quic_google_104:@$ROOT/nfqws2/blobs/fs_quic_google_104.bin" --blob="fs_tls_google_104:@$ROOT/nfqws2/blobs/fs_tls_google_104.bin"
+    fi
     if [ -r "$ROOT/nfqws2/blobs/fs_quic_google.bin" ] && [ -r "$ROOT/nfqws2/blobs/fs_tls_max.bin" ]; then
         set -- "$@" --blob="fs_quic_google:@$ROOT/nfqws2/blobs/fs_quic_google.bin" --blob="fs_tls_max:@$ROOT/nfqws2/blobs/fs_tls_max.bin"
     fi

@@ -1,14 +1,26 @@
 use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-const SCAN_TIMEOUT: u64 = 3;
-const CONFIRM_TIMEOUT: u64 = 6;
+const SCAN_TIMEOUT: u64 = 5;
+const CONFIRM_TIMEOUT: u64 = 8;
+
+fn scan_budget_seconds(candidates: usize) -> u64 {
+    // The per-probe wrapper adds up to five seconds for process startup/cleanup.
+    (candidates as u64).saturating_mul(SCAN_TIMEOUT + 5)
+        .saturating_add(3 * (CONFIRM_TIMEOUT + 5)).saturating_add(90)
+}
 
 fn worth_confirmation(report: &Value) -> bool { report["tcpSites"].as_u64().unwrap_or(0) >= 1 }
 
 #[cfg(test)]
 mod timeout_tests {
     use super::*;
+    #[test]
+    fn budget_grows_with_enabled_candidates() {
+        assert_eq!(scan_budget_seconds(57), 699);
+        assert!(scan_budget_seconds(256) > scan_budget_seconds(57));
+        assert!(scan_budget_seconds(57) >= 57 * (SCAN_TIMEOUT + 5) + 3 * (CONFIRM_TIMEOUT + 5));
+    }
     #[test]
     fn games_switch_adds_removes_and_does_not_duplicate_rules() {
         let base="--filter-tcp=443\n--payload=tls_client_hello\n--lua-desync=multisplit:pos=1\n";
@@ -240,9 +252,9 @@ async fn scan_with_plan(user: bool, requested_mode: &str) -> Result<(Value, Stri
         }
     })?;
     if !healthy_report(&tcp_report, "tcp") && worth_confirmation(&tcp_report) {
-        progress(user, "Повтор TCP с увеличенным тайм-аутом", candidates.len() + 1, &candidates, json!({"name": "Повтор TCP · 6 секунд", "mode": "tcp", "args": tcp_args})).await;
+        progress(user, "Повтор TCP с увеличенным тайм-аутом", candidates.len() + 1, &candidates, json!({"name": "Повтор TCP · 8 секунд", "mode": "tcp", "args": tcp_args})).await;
         tcp_report = probe("preset", "tcp", &tcp_args, CONFIRM_TIMEOUT).await?;
-        candidates.push(json!({"name": "Повтор TCP · 6 секунд", "args": tcp_args, "mode": "tcp", "tcpSites": tcp_report["tcpSites"], "http3Sites": 0, "results": tcp_report["results"]}));
+        candidates.push(json!({"name": "Повтор TCP · 8 секунд", "args": tcp_args, "mode": "tcp", "tcpSites": tcp_report["tcpSites"], "http3Sites": 0, "results": tcp_report["results"]}));
         progress(user, "Повтор TCP завершён", candidates.len(), &candidates, Value::Null).await;
     }
     if !healthy_report(&tcp_report, "tcp") { return Err("Не найден вариант с ответами всех выбранных ресурсов по TCP; активная стратегия сохранена".into()); }
@@ -260,7 +272,7 @@ async fn scan_with_plan(user: bool, requested_mode: &str) -> Result<(Value, Stri
         }
         for args in quic_args.iter().take(8) {
             if CANCEL.load(Ordering::Relaxed) { return Err("Подбор отменён; активная стратегия сохранена".into()); }
-            if started.elapsed() >= Duration::from_secs(110) { break; }
+            if started.elapsed() >= Duration::from_secs(scan_budget_seconds(pool.len() + 8)) { break; }
             let repeats = args.lines().find(|line| line.contains("blob=quic_initial")).and_then(|line| line.split("repeats=").nth(1)).and_then(|part| part.split(':').next()).unwrap_or("?");
             let name = format!("QUIC · {repeats} повторов");
             progress(user, "TCP + QUIC", total, &candidates, json!({"name": name, "mode": "tcp-quic", "args": args})).await;
@@ -271,7 +283,7 @@ async fn scan_with_plan(user: bool, requested_mode: &str) -> Result<(Value, Stri
                     candidates.push(json!({"name": name, "args": args, "mode": "tcp-quic", "tcpSites": tcp, "http3Sites": h3, "siteCount": report["siteCount"], "results": report["results"]}));
                     remember("tcp-quic", args, &report).await?;
                     if healthy_report(&report, "tcp-quic") { finalists.push((report.clone(), args.clone())); }
-                    if tcp == required_tcp_sites() && h3 == required_tcp_sites() { break; }
+                    if tcp == required_tcp_sites() && h3 == required_quic_sites() { break; }
                 }
                 Err(error) => candidates.push(json!({"name": name, "args": args, "mode": "tcp-quic", "error": error})),
             }
@@ -318,7 +330,7 @@ async fn scan_with_plan(user: bool, requested_mode: &str) -> Result<(Value, Stri
 // Rank TCP first: the mandatory TCP всех выбранных ресурсов must not lose to a QUIC-rich partial attempt.
 fn retain_best_measurement(job: &mut Value, report: &Value) {
     let (Some(tcp), Some(quic)) = (report["tcpSites"].as_u64(), report["http3Sites"].as_u64()) else { return; };
-    if tcp > required_tcp_sites() || quic > required_tcp_sites() || report.get("error").is_some_and(|error| !error.is_null()) { return; }
+    if tcp > required_tcp_sites() || quic > required_quic_sites() || report.get("error").is_some_and(|error| !error.is_null()) { return; }
     let previous = (job["best"]["tcpSites"].as_u64().unwrap_or(0), job["best"]["http3Sites"].as_u64().unwrap_or(0));
     if job["best"].is_null() || (tcp, quic) > previous {
         job["best"] = json!({"tcpSites": tcp, "http3Sites": quic});
@@ -328,7 +340,7 @@ fn retain_best_measurement(job: &mut Value, report: &Value) {
 fn recover_best_measurement(job: &mut Value) {
     let best = job["candidates"].as_array().into_iter().flatten().filter(|report| report.get("error").is_none_or(Value::is_null))
         .filter_map(|report| Some((report["tcpSites"].as_u64()?, report["http3Sites"].as_u64()?)))
-        .filter(|(tcp, quic)| *tcp <= required_tcp_sites() && *quic <= required_tcp_sites()).max();
+        .filter(|(tcp, quic)| *tcp <= required_tcp_sites() && *quic <= required_quic_sites()).max();
     if let Some((tcp, quic)) = best { retain_best_measurement(job, &json!({"tcpSites": tcp, "http3Sites": quic})); }
 }
 
@@ -369,10 +381,20 @@ pub(super) async fn expanded_scan(games: bool) -> Result<(Value, String, String)
     let mut seen = std::collections::HashSet::new();
     let listed: Vec<Value> = retained.into_iter().filter(|entry| seen.insert(canonical_args(entry["args"].as_str().unwrap_or_default()))).collect();
     if listed.is_empty() { return Err("Добавьте стратегии или включите список в «Списках стратегий»".into()); }
+    let budget = scan_budget_seconds(listed.len());
+    {
+        let mut job = job_store().lock().await;
+        job["budgetSeconds"] = json!(budget);
+        job["candidateCount"] = json!(listed.len());
+        persist_job(&job).await;
+    }
     let total = Some(listed.len() + 3);
     let mut attempts = 0;
     let mut failures = 0;
     for entry in &listed {
+        if started.elapsed() >= Duration::from_secs(budget) {
+            return Err("Превышен рассчитанный срок подбора; активная стратегия сохранена".into());
+        }
         if CANCEL.load(Ordering::Relaxed) { break; }
         let args = args_with_games(entry["args"].as_str().unwrap_or_default(), games);
         let name = entry["name"].as_str().unwrap_or("Стратегия из списка").to_string();
@@ -403,7 +425,7 @@ pub(super) async fn expanded_scan(games: bool) -> Result<(Value, String, String)
     if cancelled() { return Err("Подбор остановлен; активная стратегия сохранена".into()); }
     let stopped = false;
     if shortlist.is_empty() {
-        return Err(if stopped { "Подбор остановлен: подтверждённых сочетаний TCP + QUIC пока нет. Активная стратегия сохранена" } else { "Не найдено сочетание с TCP всех выбранных ресурсов и QUIC ≥ 1. Активная стратегия не менялась" }.into());
+        return Err(if stopped { "Подбор остановлен: подтверждённых сочетаний TCP + QUIC пока нет. Активная стратегия сохранена" } else { "Не найдено сочетание с TCP и QUIC всех выбранных ресурсов. Активная стратегия не менялась" }.into());
     }
     let mut selected: Option<Value> = None;
     let confirmations = shortlist.len();
@@ -448,10 +470,12 @@ pub async fn start(Json(mut request): Json<SearchRequest>) -> Json<Value> {
     let Ok(guard) = SETTINGS_LOCK.get_or_init(|| Mutex::new(())).try_lock() else { return Json(json!({"success": false, "error": "Проверка или управление nfqws2 уже выполняется"})); };
     if is_running().await { return Json(json!({"success": false, "error": "Подбор уже выполняется. Откройте его ход или остановите задание"})); }
     if let Err(error) = probe_ready().await { return Json(json!({"success": false, "error": error})); }
+    if let Err(error) = activation::recover().await { return Json(json!({"success":false,"error":error})); }
+    *PREVIEW.get_or_init(|| Mutex::new(None)).lock().await = None;
     CANCEL.store(false, Ordering::Relaxed);
     {
         let mut job = job_store().lock().await;
-        *job = json!({"id": uuid::Uuid::new_v4().to_string(), "running": true, "mode": request.mode, "games": request.games, "plan": request.plan, "siteCount": required_tcp_sites(), "resourceIds": resources::config().selected, "resourceKey":resources::key(), "startedAt": chrono::Utc::now().to_rfc3339(), "phase": "Подготовка", "completed": 0, "total": 0, "candidates": []});
+        *job = json!({"id": uuid::Uuid::new_v4().to_string(), "running": true, "autoApply": true, "applied": false, "mode": request.mode, "games": request.games, "plan": request.plan, "siteCount": required_tcp_sites(), "resourceIds": resources::config().selected, "resourceKey":resources::key(), "startedAt": chrono::Utc::now().to_rfc3339(), "phase": "Подготовка", "completed": 0, "total": 0, "candidates": []});
         persist_job(&job).await;
     }
     tokio::spawn(async move {
@@ -481,16 +505,39 @@ pub async fn start(Json(mut request): Json<SearchRequest>) -> Json<Value> {
             }
             result => result,
         };
+        let result = match result {
+            Ok((scan_report, mode, args)) => {
+                {
+                    let mut job = job_store().lock().await;
+                    job["phase"] = json!("Применение и две проверки рабочей очереди");
+                    job["current"] = Value::Null;
+                    persist_job(&job).await;
+                }
+                match activation::apply(&mode, &args, &scan_report).await {
+                    Ok(mut report) => {
+                        for key in ["candidates", "attempts", "gamesIncluded", "gamesVerified", "initialHttp3Sites", "confirmationChanged"] {
+                            if let Some(value) = scan_report.get(key) { report[key] = value.clone(); }
+                        }
+                        report["durationSeconds"] = json!(started.elapsed().as_secs());
+                        Ok((report, mode, args))
+                    }
+                    Err(error) => Err(error),
+                }
+            }
+            Err(error) => Err(error),
+        };
         let mut job = job_store().lock().await;
         job["running"] = json!(false);
         job["current"] = Value::Null;
         job["finishedAt"] = json!(chrono::Utc::now().to_rfc3339());
         match result {
             Ok((report, mode, args)) => {
-                *PREVIEW.get_or_init(|| Mutex::new(None)).lock().await = Some(Preview { source: "preset".into(), custom: args.clone(), checked_at: Instant::now(), report: report.clone(), mode, args });
+                let _ = (mode, args);
+                *PREVIEW.get_or_init(|| Mutex::new(None)).lock().await = None;
+                job["applied"] = json!(true);
                 job["completed"] = report.get("attempts").cloned().unwrap_or_else(|| json!(report["candidates"].as_array().map_or(0, Vec::len)));
                 job["total"] = job["completed"].clone();
-                job["phase"] = json!("Завершено");
+                job["phase"] = json!("Применена и проверена");
                 job["candidates"] = report["candidates"].clone();
                 job["result"] = report; job["success"] = json!(true);
             }

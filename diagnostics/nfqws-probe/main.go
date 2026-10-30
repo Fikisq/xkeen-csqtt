@@ -45,7 +45,7 @@ func main() {
 	version := flag.Bool("version", false, "print probe version")
 	flag.Parse()
 	if *version {
-		fmt.Println("xkeen-nfqws-probe 4")
+		fmt.Println("xkeen-nfqws-probe 5")
 		return
 	}
 	if *seconds < 2 || *seconds > 15 {
@@ -216,7 +216,9 @@ func check(p, u string, m, seconds int) (out result) {
 	out.Status = response.StatusCode
 	if *protocol == "h3" && response.ProtoMajor != 3 {
 		out.Error = "HTTP/3 was not negotiated"
-	} else if response.StatusCode >= 500 {
+	} else if (parsed.Hostname() == "www.youtube.com" || parsed.Hostname() == "redirector.googlevideo.com") && parsed.Path == "/generate_204" && response.StatusCode != http.StatusNoContent {
+		out.Error = fmt.Sprintf("expected HTTP 204, got %d", response.StatusCode)
+	} else if response.StatusCode != 200 && response.StatusCode != 204 && response.StatusCode != 301 && response.StatusCode != 302 && response.StatusCode != 307 && response.StatusCode != 308 {
 		out.Error = fmt.Sprintf("server returned %d", response.StatusCode)
 	} else {
 		out.OK = true

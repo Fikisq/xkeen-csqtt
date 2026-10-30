@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Separator } from '@/components/ui/separator'
 import { Input } from '@/components/ui/input'
-import { IconCpu, IconX, IconLoader2 } from '@tabler/icons-react'
+import { IconCpu, IconX, IconLoader2, IconPencil, IconCheck } from '@tabler/icons-react'
 import { useEffect, useState } from 'react'
 import { apiCall } from '../../lib/api'
 import { cn } from '@/lib/utils'
@@ -25,6 +25,14 @@ const CORES = [
   { id: 'xray', label: 'Xray' },
   { id: 'mihomo', label: 'Mihomo · экспериментально (AWG 3.1)' },
 ]
+
+interface CsqttProfile {
+  id: string
+  name: string
+  peer: string
+  hasPassword: boolean
+  password?: string
+}
 
 interface CsqttStatus {
   captcha?: { redirect_uri: string; session_token?: string } | null
@@ -57,7 +65,7 @@ interface NfqwsStatus {
   scope: string
   strategyMode: 'tcp' | 'tcp-quic'
   verifiedTransport: 'tcp' | 'tcp-quic' | 'none' | 'unmeasured'
-  lastCheck?: { checkedAt?: string; stale?: boolean; siteCount?: number; tcpSites?: number; http3Sites?: number; results?: Array<{ protocol: 'tcp' | 'h3'; ok: boolean }> } | null
+  lastCheck?: { checkedAt?: string; stale?: boolean; siteCount?: number; requiredQuicSites?: number; tcpSites?: number; http3Sites?: number; results?: Array<{ protocol: 'tcp' | 'h3'; ok: boolean }> } | null
   blocking: Record<string, string>
 }
 
@@ -72,8 +80,9 @@ export function CoreManageModal({ onSwitchCore, onOpenUpdate, onOpenSubscription
   const nfqwsCheck = nfqwsStatus?.lastCheck
   const nfqwsRequired = nfqwsCheck?.siteCount || 3
   const nfqwsTcp = nfqwsCheck?.tcpSites ?? nfqwsCheck?.results?.filter(item => item.protocol === 'tcp' && item.ok).length ?? 0
+  const nfqwsRequiredQuic = nfqwsCheck?.requiredQuicSites ?? nfqwsRequired
   const nfqwsQuic = nfqwsCheck?.http3Sites ?? nfqwsCheck?.results?.filter(item => item.protocol === 'h3' && item.ok).length ?? 0
-  const nfqwsComplete = nfqwsStatus?.running && nfqwsCheck && nfqwsTcp >= nfqwsRequired && (nfqwsStatus.strategyMode === 'tcp' || nfqwsQuic >= nfqwsRequired)
+  const nfqwsComplete = nfqwsStatus?.running && nfqwsCheck && nfqwsTcp >= nfqwsRequired && (nfqwsStatus.strategyMode === 'tcp' || nfqwsQuic >= nfqwsRequiredQuic)
   const nfqwsResultColor = nfqwsComplete ? 'border-green-500/30 bg-green-500/10 text-green-400' : nfqwsCheck && nfqwsTcp === 0 && (nfqwsStatus?.strategyMode === 'tcp' || nfqwsQuic === 0) ? 'border-red-500/30 bg-red-500/10 text-red-400' : 'border-amber-500/30 bg-amber-500/10 text-amber-400'
 
   const [nfqwsError, setNfqwsError] = useState('')
@@ -86,6 +95,12 @@ export function CoreManageModal({ onSwitchCore, onOpenUpdate, onOpenSubscription
   const [csqttWorkers, setCsqttWorkers] = useState('81')
   const [csqttHashMode, setCsqttHashMode] = useState('auto_js')
   const [csqttObfs, setCsqttObfs] = useState('audio')
+  const [csqttSrtpMode, setCsqttSrtpMode] = useState('auto')
+  const [csqttProfiles, setCsqttProfiles] = useState<CsqttProfile[]>([])
+  const [renamingCsqttProfile, setRenamingCsqttProfile] = useState(false)
+  const [csqttActiveProfileId, setCsqttActiveProfileId] = useState('default')
+  const [csqttSavedProfileState, setCsqttSavedProfileState] = useState('')
+  const [csqttSavedSrtpMode, setCsqttSavedSrtpMode] = useState('auto')
   const [csqttFingerprint, setCsqttFingerprint] = useState('firefox')
   const [csqttTurnTransport, setCsqttTurnTransport] = useState('udp')
   const [csqttTurnSubnet, setCsqttTurnSubnet] = useState('')
@@ -93,9 +108,18 @@ export function CoreManageModal({ onSwitchCore, onOpenUpdate, onOpenSubscription
   const [csqttCustomTurnIps, setCsqttCustomTurnIps] = useState('')
   const [csqttTurnPresets, setCsqttTurnPresets] = useState<{ id: string; title: string; ips: string[] }[]>([])
   const [pingingTurn, setPingingTurn] = useState(false)
-  const [turnPickerOpen, setTurnPickerOpen] = useState(false)
   const [turnPings, setTurnPings] = useState<{ id: string; title: string; total: number; answered: number; minMs: number | null; avgMs: number | null; bestIp: string | null }[]>([])
+  const [turnPickerOpen, setTurnPickerOpen] = useState(false)
+  const [turnDraftSubnet, setTurnDraftSubnet] = useState('')
+  const [turnDraftLimit, setTurnDraftLimit] = useState('256')
   const [csqttPeer, setCsqttPeer] = useState('')
+  const peerParts = csqttPeer.match(/^\[([^\]]*)\]:(.*)$/) ?? csqttPeer.match(/^([^:]*):(.*)$/)
+  const csqttHost = peerParts ? peerParts[1] : csqttPeer
+  const csqttPort = peerParts ? peerParts[2] : ''
+  function updateCsqttEndpoint(host: string, port: string) {
+    const address = host.replace(/^\[|\]$/g, '')
+    setCsqttPeer(address.includes(':') ? `[${address}]:${port}` : `${address}:${port}`)
+  }
   const [csqttDeviceId, setCsqttDeviceId] = useState('')
   const [csqttPassword, setCsqttPassword] = useState('')
   const [csqttVkToken, setCsqttVkToken] = useState('')
@@ -114,11 +138,57 @@ export function CoreManageModal({ onSwitchCore, onOpenUpdate, onOpenSubscription
   const [generatingCsqtt, setGeneratingCsqtt] = useState(false)
   const [csqttRestartRequired, setCsqttRestartRequired] = useState(false)
   const [csqttSavedValues, setCsqttSavedValues] = useState({ hashes: 4, workers: 81, peer: '', hashMode: 'auto_js', fingerprint: 'firefox', obfs: 'audio', turnTransport: 'udp', turnSubnet: '', turnIpLimit: '8', customTurnIps: '' })
-  const csqttApkClient = csqttClientVersion === '2.5.0-apk-router'
+  const csqtt253Client = csqttClientVersion === '2.5.3-apk-router'
+  const csqttApkClient = csqttClientVersion === '2.5.0-apk-router' || csqtt253Client
   const validCsqttNumbers = Number.isInteger(Number(csqttHashes)) && Number(csqttHashes) >= 1 && Number(csqttHashes) <= 6
     && Number.isInteger(Number(csqttWorkers)) && (csqttApkClient
-      ? Number(csqttWorkers) >= 3 && Number(csqttWorkers) <= 99
+      ? Number(csqttWorkers) >= 3 && Number(csqttWorkers) <= (csqtt253Client ? 100 : 99)
       : Number(csqttWorkers) >= 9 && Number(csqttWorkers) <= 126 && Number(csqttWorkers) % 9 === 0)
+
+  function profileDrafts() {
+    return csqttProfiles.map(p => p.id === csqttActiveProfileId
+      ? { ...p, peer: csqttPeer.trim(), password: csqttPassword } : p)
+  }
+
+  function selectCsqttProfile(id: string) {
+    setRenamingCsqttProfile(false)
+    const profiles = profileDrafts()
+    const selected = profiles.find(p => p.id === id)
+    if (!selected) return
+    setCsqttProfiles(profiles)
+    setCsqttActiveProfileId(id)
+    setCsqttPeer(selected.peer)
+    setCsqttPassword(selected.password ?? '')
+    setCsqttHasPassword(selected.hasPassword)
+    setCsqttLink('')
+    setCsqttLinkParsed(false)
+  }
+
+  function addCsqttProfile() {
+    setRenamingCsqttProfile(true)
+    const profile: CsqttProfile = { id: `profile-${Date.now()}`, name: `Подключение ${csqttProfiles.length + 1}`, peer: '', hasPassword: false }
+    setCsqttProfiles([...profileDrafts(), profile])
+    setCsqttActiveProfileId(profile.id)
+    setCsqttPeer('')
+    setCsqttPassword('')
+    setCsqttHasPassword(false)
+    setCsqttLink('')
+    setCsqttLinkParsed(false)
+  }
+
+  function removeCsqttProfile() {
+    setRenamingCsqttProfile(false)
+    const remaining = csqttProfiles.filter(p => p.id !== csqttActiveProfileId)
+    if (!remaining.length) return
+    const selected = remaining[0]
+    setCsqttProfiles(remaining)
+    setCsqttActiveProfileId(selected.id)
+    setCsqttPeer(selected.peer)
+    setCsqttPassword(selected.password ?? '')
+    setCsqttHasPassword(selected.hasPassword)
+    setCsqttLink('')
+    setCsqttLinkParsed(false)
+  }
 
   async function pingTurnServers() {
     setPingingTurn(true)
@@ -131,28 +201,50 @@ export function CoreManageModal({ onSwitchCore, onOpenUpdate, onOpenSubscription
     finally { setPingingTurn(false) }
   }
 
-  function parseCsqttLink() {
-    try {
-      const link = new URL(csqttLink.trim())
-      if (link.protocol !== 'csqtt:') throw new Error('Нужна ссылка csqtt://')
-      const host = link.searchParams.get('host') || link.hostname
-      const port = link.searchParams.get('peer') || link.port
-      const password = link.searchParams.get('password') || decodeURIComponent(link.username)
-      if (!host || !port || !password) throw new Error('В ссылке не найдены сервер, порт или пароль')
-      setCsqttPeer(`${host}:${port}`)
-      setCsqttPassword(password)
-      setCsqttLink('')
-      setCsqttLinkParsed(true)
-      setCsqttError('')
-      showToast('Ссылка CSQTT разобрана. Сохраните и примените параметры.')
-    } catch (error) { setCsqttError(error instanceof Error ? error.message : 'Не удалось разобрать ссылку CSQTT') }
-  }
+  useEffect(() => {
+    if (!editingCsqtt || !csqttLink.trim()) return
+    let cancelled = false
+    const timer = window.setTimeout(async () => {
+      try {
+        const result = await apiCall<{ success: boolean; error?: string; connection?: { peer: string; password: string; hashes: string[]; vkToken: string; workers: number | null } }>('POST', 'csqtt/parse-link', { link: csqttLink.trim() })
+        if (cancelled) return
+        if (!result.success || !result.connection) throw new Error(result.error || 'Не удалось разобрать ссылку CSQTT')
+        const connection = result.connection
+        setCsqttPeer(connection.peer)
+        setCsqttPassword(connection.password)
+        if (connection.hashes.length) {
+          setCsqttManualHashes(connection.hashes.join(','))
+          setCsqttHashes(String(connection.hashes.length))
+          setCsqttHashMode('manual')
+        }
+        if (connection.vkToken) {
+          setCsqttVkToken(connection.vkToken)
+          setCsqttHashMode('auto_api')
+        }
+        if (connection.workers !== null) setCsqttWorkers(String(connection.workers))
+        setCsqttLink('')
+        setCsqttLinkParsed(true)
+        setCsqttError('')
+      } catch (error) {
+        if (!cancelled) setCsqttError(error instanceof Error ? error.message : 'Не удалось разобрать ссылку CSQTT')
+      }
+    }, 350)
+    return () => { cancelled = true; window.clearTimeout(timer) }
+  }, [csqttLink, csqttActiveProfileId, editingCsqtt])
 
   async function openCsqttSettings() {
+    setRenamingCsqttProfile(false)
     setCsqttError('')
     try {
-      const result = await apiCall<{ success: boolean; hashes?: number; workers?: number; peer?: string; deviceId?: string; fingerprint?: string; hashMode?: string; obfs?: string; turnTransport?: string; turnSubnet?: string; turnIpLimit?: number; customTurnIps?: string; turnPresets?: { id: string; title: string; ips: string[] }[]; hasPassword?: boolean; hasVkToken?: boolean; hasManualHashes?: boolean; clientVersion?: string; error?: string }>('GET', 'csqtt/settings')
+      const result = await apiCall<{ success: boolean; hashes?: number; workers?: number; peer?: string; deviceId?: string; fingerprint?: string; hashMode?: string; obfs?: string; turnTransport?: string; turnSubnet?: string; turnIpLimit?: number; customTurnIps?: string; turnPresets?: { id: string; title: string; ips: string[] }[]; hasPassword?: boolean; hasVkToken?: boolean; hasManualHashes?: boolean; clientVersion?: string; srtpMode?: string; profiles?: CsqttProfile[]; activeProfileId?: string; error?: string }>('GET', 'csqtt/settings')
       if (!result.success || !result.hashes || !result.workers) throw new Error(result.error || 'Не удалось прочитать параметры CSQTT')
+      const profiles = result.profiles ?? [{ id: 'default', name: 'Основное подключение', peer: result.peer ?? '', hasPassword: !!result.hasPassword }]
+      const activeProfileId = result.activeProfileId ?? 'default'
+      setCsqttProfiles(profiles)
+      setCsqttActiveProfileId(activeProfileId)
+      setCsqttSavedProfileState(JSON.stringify({ profiles, activeProfileId }))
+      setCsqttSrtpMode(result.srtpMode ?? 'auto')
+      setCsqttSavedSrtpMode(result.srtpMode ?? 'auto')
       setCsqttHashes(String(result.hashes))
       setCsqttClientVersion(result.clientVersion ?? '2.0')
       setCsqttWorkers(String(result.workers))
@@ -183,13 +275,19 @@ export function CoreManageModal({ onSwitchCore, onOpenUpdate, onOpenSubscription
     setSavingCsqtt(true)
     setCsqttError('')
     try {
+      const profiles = profileDrafts()
       const result = await apiCall<{ success: boolean; error?: string }>('PUT', 'csqtt/settings', {
+        profiles, activeProfileId: csqttActiveProfileId, ...(csqtt253Client ? { srtpMode: csqttSrtpMode } : {}),
         hashes: Number(csqttHashes), workers: Number(csqttWorkers), peer: csqttPeer.trim(),
         password: csqttPassword, vkToken: csqttVkToken.trim(), hashMode: csqttHashMode,
         fingerprint: csqttFingerprint,
         obfs: csqttObfs, turnTransport: csqttTurnTransport, ...(csqttApkClient ? { turnSubnet: csqttTurnSubnet, turnIpLimit: Number(csqttTurnIpLimit), customTurnIps: csqttCustomTurnIps.trim() } : {}), manualHashes: csqttManualHashes.trim(),
       })
       if (!result.success) throw new Error(result.error || 'Не удалось сохранить параметры CSQTT')
+      const savedProfiles = profiles.map(({ password, ...p }) => ({ ...p, hasPassword: p.hasPassword || !!password }))
+      setCsqttProfiles(savedProfiles)
+      setCsqttSavedProfileState(JSON.stringify({ profiles: savedProfiles, activeProfileId: csqttActiveProfileId }))
+      setCsqttSavedSrtpMode(csqttSrtpMode)
       setCsqttRestartRequired(true)
       setCsqttSavedValues({ hashes: Number(csqttHashes), workers: Number(csqttWorkers), peer: csqttPeer.trim(), hashMode: csqttHashMode, fingerprint: csqttFingerprint, obfs: csqttObfs, turnTransport: csqttTurnTransport, turnSubnet: csqttTurnSubnet, turnIpLimit: csqttTurnIpLimit, customTurnIps: csqttCustomTurnIps.trim() })
       if (csqttPassword) setCsqttHasPassword(true)
@@ -402,7 +500,7 @@ export function CoreManageModal({ onSwitchCore, onOpenUpdate, onOpenSubscription
   return (
     <>
     <Dialog open={modals.showCoreManageModal} onOpenChange={(open) => !open && closeCurrentView()}>
-      <DialogContent showCloseButton={!editingCsqtt && !editingWdtt && !editingNfqws} className={editingCsqtt || editingWdtt ? 'flex! max-h-[95dvh] max-w-[min(96vw,900px)]! flex-col overflow-hidden pb-0!' : editingNfqws ? 'flex! max-h-[95dvh] max-w-[min(96vw,900px)]! flex-col gap-3 overflow-hidden p-4' : 'max-w-[min(96vw,760px)]!'}>
+      <DialogContent showCloseButton={!editingCsqtt && !editingWdtt && !editingNfqws} className={editingCsqtt ? 'flex! max-h-[95dvh] max-w-[min(96vw,960px)]! flex-col gap-2 overflow-hidden p-4! pb-0!' : editingWdtt ? 'flex! max-h-[95dvh] max-w-[min(96vw,900px)]! flex-col overflow-hidden pb-0!' : editingNfqws ? 'flex! max-h-[95dvh] max-w-[min(96vw,900px)]! flex-col gap-3 overflow-hidden p-4' : 'max-w-[min(96vw,760px)]!'}>
         {(editingCsqtt || editingWdtt || editingNfqws) && <Button variant="ghost" size="icon" className="text-ring hover:bg-muted! absolute top-4 right-4 transition-colors hover:text-foreground" aria-label="Вернуться к управлению ядром" onClick={closeCurrentView}><IconX className="size-6" /></Button>}
         <DialogHeader className="shrink-0">
           <DialogTitle className={`flex items-center gap-2 ${editingNfqws ? 'pr-8' : 'pb-3'}`}>
@@ -410,58 +508,51 @@ export function CoreManageModal({ onSwitchCore, onOpenUpdate, onOpenSubscription
           </DialogTitle>
         </DialogHeader>
 
-        {editingWdtt ? <WdttPlusSettings onBack={() => setEditingWdtt(false)} onRefresh={() => void refreshWdttStatus()} /> : editingNfqws ? <Nfqws2Settings onBack={() => setEditingNfqws(false)} onRefresh={() => void refreshNfqwsStatus()} /> : editingCsqtt ? <div className="flex min-h-0 flex-col gap-3"><div className="min-h-0 space-y-2 overflow-y-auto pr-2">
+        {editingWdtt ? <WdttPlusSettings onBack={() => setEditingWdtt(false)} onRefresh={() => void refreshWdttStatus()} /> : editingNfqws ? <Nfqws2Settings onBack={() => setEditingNfqws(false)} onRefresh={() => void refreshNfqwsStatus()} /> : editingCsqtt ? <div className="flex min-h-0 flex-col gap-2"><div data-csqtt-settings-body className="min-h-0 space-y-2 overflow-y-auto pr-1 [--spacing-ui-control:2.25rem] [&_input]:h-9 [&_select]:h-9 [&_button]:min-h-0">
+          <div className="border-b pb-2">
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="min-w-48 flex-1 text-sm">Подключение{renamingCsqttProfile ? <Input className="mt-1 h-9" aria-label="Название подключения" maxLength={80} value={csqttProfiles.find(p => p.id === csqttActiveProfileId)?.name ?? ''} onChange={event => setCsqttProfiles(profiles => profiles.map(p => p.id === csqttActiveProfileId ? { ...p, name: event.target.value } : p))} /> : <select className="bg-input-background border-border mt-1 h-9 w-full rounded-md border px-2 text-sm" value={csqttActiveProfileId} onChange={event => selectCsqttProfile(event.target.value)} disabled={savingCsqtt}>{csqttProfiles.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select>}</label>
+              <Button size="sm" variant="outline" className="h-9 w-9 p-0" aria-label={renamingCsqttProfile ? 'Завершить переименование' : 'Переименовать подключение'} title={renamingCsqttProfile ? 'Готово' : 'Переименовать'} disabled={savingCsqtt} onClick={() => setRenamingCsqttProfile(value => !value)}>{renamingCsqttProfile ? <IconCheck size={16} /> : <IconPencil size={16} />}</Button>
+              <Button size="sm" variant="outline" disabled={savingCsqtt || csqttProfiles.length >= 32} onClick={addCsqttProfile}>Добавить</Button>
+              <Button size="sm" variant="outline" disabled={savingCsqtt || csqttProfiles.length < 2} onClick={removeCsqttProfile}>Удалить</Button>
+            </div>
+          </div>
           <p className="text-xs text-green-400">Клиент CSQTT {csqttClientVersion}<SettingInfo label="CSQTT">Настройки сохраняются кнопкой «Сохранить», а применяются перезапуском клиента через «Применить». Маршруты устройств задаются отдельно.</SettingInfo></p>
-          {csqttDeviceId && <p className="text-muted-foreground break-all text-xs">Device ID:<SettingInfo label="Device ID">Постоянный идентификатор роутера. Сервер CSQTT может привязывать к нему пароль; для другого устройства нужен новый пароль или сброс привязки.</SettingInfo> <span className="select-all">{csqttDeviceId}</span></p>}
+          {csqttDeviceId && !csqtt253Client && <p className="text-muted-foreground break-all text-xs">Device ID:<SettingInfo label="Device ID">Постоянный идентификатор роутера. Сервер CSQTT может привязывать к нему пароль; для другого устройства нужен новый пароль или сброс привязки.</SettingInfo> <span className="select-all">{csqttDeviceId}</span></p>}
 
 
 
           {csqttStatus?.diagnostic && <p role="alert" className="text-sm text-amber-400">{csqttStatus.diagnostic}</p>}
-          <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2">
-            <label className="min-w-0 text-sm font-medium">Ссылка CSQTT<SettingInfo label="Ссылка CSQTT">Вставьте csqtt://connect… и нажмите «Разобрать». Адрес и пароль попадут в поля; исходная ссылка не сохраняется.</SettingInfo><Input type="password" autoComplete="off" value={csqttLink} onChange={(event) => setCsqttLink(event.target.value)} placeholder="csqtt://connect?..." /></label>
-            <Button size="sm" variant="outline" disabled={!csqttLink.trim()} onClick={parseCsqttLink}>Разобрать</Button>
-          </div>
-          {csqttLinkParsed && <p className="text-xs text-green-400">Ссылка разобрана. Адрес и пароль будут сохранены после нажатия «Сохранить».</p>}
-          {!csqttLinkParsed && csqttPeer && <p className="text-xs text-green-400">Адрес CSQTT сохранён. Исходная ссылка намеренно не показывается.</p>}
+          <label className="block text-sm font-medium">Ссылка CSQTT · необязательно<SettingInfo label="Ссылка CSQTT">Можно заполнить сервер, порт и пароль вручную. Вставленная ссылка автоматически заполняет адрес, пароль, хеши, VK-токен и число потоков, если они есть в ссылке. Изменения применяются после сохранения.</SettingInfo><Input className="mt-1" aria-label="Ссылка CSQTT" type="password" autoComplete="off" value={csqttLink} onChange={event => { setCsqttLink(event.target.value); setCsqttLinkParsed(false); setCsqttError('') }} placeholder="Вставьте csqtt://… или заполните поля ниже" /></label>
+          {csqttLinkParsed && <p className="text-xs text-green-400">Параметры ссылки подставлены. Сохраните изменения.</p>}
           <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
-            <label className="min-w-0 text-sm font-medium">Сервер:порт<SettingInfo label="Сервер:порт">Адрес и порт вашего сервера CSQTT, например server.example:46000.</SettingInfo><Input className="mt-1" value={csqttPeer} onChange={(event) => setCsqttPeer(event.target.value)} placeholder="server.example:46000" /></label>
-            <label className="min-w-0 text-sm font-medium">Пароль сервера <SettingInfo label="Пароль сервера">Пароль от сервера CSQTT. Пустое поле сохраняет прежний пароль. Его привязку к Device ID проверяет сервер при подключении.</SettingInfo><span className={csqttHasPassword ? 'text-green-400' : 'text-amber-400'}>{csqttHasPassword ? '· сохранён' : '· не сохранён'}</span><Input className="mt-1" type="password" autoComplete="new-password" value={csqttPassword} onChange={(event) => setCsqttPassword(event.target.value)} placeholder={csqttHasPassword ? 'Новый пароль (пусто = без изменений)' : 'Введите пароль'} /></label>
-            <div className="min-w-0 space-y-2"><label className="block text-sm font-medium">VK OAuth access_token <SettingInfo label="VK-токен">Нужен для автоматического получения звонков и создания ручных хешей. Вставьте токен или получите через вход VK; пустое поле сохраняет прежний.</SettingInfo><span className={csqttHasVkToken ? 'text-green-400' : 'text-amber-400'}>{csqttHasVkToken ? '· сохранён' : '· не сохранён'}</span><Input className="mt-1" type="password" autoComplete="off" value={csqttVkToken} onChange={(event) => setCsqttVkToken(event.target.value)} placeholder={csqttHasVkToken ? 'Новый токен (пусто = без изменений)' : 'Введите токен'} /></label><Button size="sm" variant="outline" onClick={() => { setVkRedirect(''); setVkAuthError(''); setVkAuthOpen(true) }}>Получить токен через VK</Button></div>
+            <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_110px] gap-2">
+              <label className="min-w-0 text-sm font-medium">Сервер<Input className="mt-1" aria-label="Сервер CSQTT" value={csqttHost} onChange={event => updateCsqttEndpoint(event.target.value, csqttPort)} placeholder="IP или домен" /></label>
+              <label className="text-sm font-medium">Порт<Input className="mt-1" aria-label="Порт CSQTT" type="number" min="1" max="65535" value={csqttPort} onChange={event => updateCsqttEndpoint(csqttHost, event.target.value)} placeholder="46000" /></label>
+            </div>
+            <label className="min-w-0 text-sm font-medium">Пароль сервера <SettingInfo label="Пароль сервера">Пароль от сервера CSQTT. Пустое поле сохраняет прежний пароль. Пароль хранится отдельно для каждого подключения.</SettingInfo><span className={csqttHasPassword ? 'text-green-400' : 'text-amber-400'}>{csqttHasPassword ? '· сохранён' : '· не сохранён'}</span><Input className="mt-1" type="password" autoComplete="new-password" value={csqttPassword} onChange={(event) => setCsqttPassword(event.target.value)} placeholder={csqttHasPassword ? 'Новый пароль (пусто = без изменений)' : 'Введите пароль'} /></label>
+            <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-end gap-2"><label className="block text-sm font-medium">Общий VK-аккаунт <SettingInfo label="VK-токен">Нужен для автоматического получения звонков и создания ручных хешей. Вставьте токен или получите через вход VK; пустое поле сохраняет прежний.</SettingInfo><span className={csqttHasVkToken ? 'text-green-400' : 'text-amber-400'}>{csqttHasVkToken ? '· сохранён' : '· не сохранён'}</span><Input className="mt-1" type="password" autoComplete="off" value={csqttVkToken} onChange={(event) => setCsqttVkToken(event.target.value)} placeholder={csqttHasVkToken ? 'Новый токен (пусто = без изменений)' : 'Введите токен'} /></label><Button className="h-ui-control bg-[#0077ff] text-white hover:bg-[#0066dd]" onClick={() => { setVkRedirect(''); setVkAuthError(''); setVkAuthOpen(true) }}>Войти в VK</Button></div>
             <div className="grid grid-cols-2 content-start gap-2">
               {csqttClientVersion.startsWith('2.1.9') && csqttHashMode === 'auto_js'
                 ? <label className="min-w-0 text-sm font-medium">Звонки<SettingInfo label="Звонки">В Авто ВК клиент 2.1.9 использует один звонок и распределяет по нему потоки.</SettingInfo><Input className="mt-1" value="1 · Авто ВК" readOnly /></label>
                 : <label className="min-w-0 text-sm font-medium">Хеши<SettingInfo label="Хеши">Число используемых ручных ссылок/хешей: 1–6. В Авто API число звонков определяется потоками, а Авто ВК 2.1.9 использует один звонок.</SettingInfo>{csqttHashMode === 'auto_api' ? ' · автоматически' : ''}<select className="bg-input-background border-border mt-1 h-9 w-full rounded-md border px-2 text-sm disabled:opacity-50" value={csqttHashes} disabled={csqttHashMode === 'auto_api'} onChange={(event) => setCsqttHashes(event.target.value)}>{Array.from({ length: 6 }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1}</option>)}</select></label>}
-              <label className="min-w-0 text-sm font-medium">Потоки<SettingInfo label="Потоки">Общий пул параллельных соединений для всех устройств. Больше потоков может увеличить скорость, но также расход CPU и памяти.</SettingInfo><select className="bg-input-background border-border mt-1 h-9 w-full rounded-md border px-2 text-sm" value={csqttWorkers} onChange={(event) => setCsqttWorkers(event.target.value)}>{(csqttApkClient ? Array.from({ length: 97 }, (_, i) => i + 3) : Array.from({ length: 14 }, (_, i) => (i + 1) * 9)).map((workers) => <option key={workers} value={workers}>{workers}</option>)}</select></label>
+              <label className="min-w-0 text-sm font-medium">Потоки<SettingInfo label="Потоки">Общий пул параллельных соединений для всех устройств. Больше потоков может увеличить скорость, но также расход CPU и памяти.</SettingInfo><select className="bg-input-background border-border mt-1 h-9 w-full rounded-md border px-2 text-sm" value={csqttWorkers} onChange={(event) => setCsqttWorkers(event.target.value)}>{csqtt253Client && Number(csqttWorkers) % 10 !== 0 && <option value={csqttWorkers}>{csqttWorkers} · текущее</option>}{(csqtt253Client ? Array.from({ length: 10 }, (_, i) => (i + 1) * 10) : csqttApkClient ? Array.from({ length: 97 }, (_, i) => i + 3) : Array.from({ length: 14 }, (_, i) => (i + 1) * 9)).map((workers) => <option key={workers} value={workers}>{workers}</option>)}</select></label>
             </div>
           </div>
-          {csqttApkClient && <><div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            <div className="relative min-w-0 text-sm font-medium">VK TURN<SettingInfo label="VK TURN">Выбор серверов ретрансляции для UDP. Автоматически — адреса от VK; набор или свои IP распределяются между потоками.</SettingInfo>
-              <button type="button" className="bg-input-background border-border mt-1 flex min-h-9 w-full items-center justify-between rounded-md border px-2 py-2 text-left text-sm" disabled={csqttTurnTransport !== 'udp'} aria-expanded={turnPickerOpen} onClick={() => setTurnPickerOpen(!turnPickerOpen)}>
-                <span>{csqttTurnSubnet === 'custom' ? 'Свои IP-адреса' : csqttTurnPresets.find((p) => p.id === csqttTurnSubnet)?.title ?? 'Автоматически · адреса от VK'}{csqttTurnSubnet && csqttTurnSubnet !== 'custom' && ` · ${csqttTurnPresets.find((p) => p.id === csqttTurnSubnet)?.ips.length} IP`}</span><span>⌄</span>
-              </button>
-              {turnPickerOpen && <div className="bg-card border-border absolute left-0 right-0 top-full z-50 mt-1 rounded-md border p-1 shadow-xl">
-                <div className="flex items-center justify-between gap-2 border-b p-2"><span className="text-muted-foreground text-xs">Задержка от роутера · UDP</span><Button size="sm" variant="outline" disabled={pingingTurn} onClick={pingTurnServers}>{pingingTurn ? 'Замер…' : 'Обновить пинг'}</Button></div>
-                <button type="button" className="hover:bg-accent w-full rounded px-2 py-2 text-left" onClick={() => { setCsqttTurnSubnet(''); setTurnPickerOpen(false) }}>Автоматически · адреса от VK</button>
-                {csqttTurnPresets.map((preset) => { const ping = turnPings.find((p) => p.id === preset.id); return <button type="button" key={preset.id} className={`hover:bg-accent flex w-full flex-wrap items-center justify-between gap-1 rounded px-2 py-2 text-left ${csqttTurnSubnet === preset.id ? 'bg-primary/15' : ''}`} onClick={() => { setCsqttTurnSubnet(preset.id); setTurnPickerOpen(false) }}><span>{preset.title} · {preset.ips.length} IP</span><span className="text-xs text-muted-foreground" title={ping ? `Минимум / среднее; ответили ${ping.answered} из ${ping.total}` : 'Нажмите «Обновить пинг»'}>{ping ? ping.minMs === null ? 'Нет ответа' : `${ping.minMs.toFixed(1)} / ${ping.avgMs?.toFixed(1)} мс` : '—'}</span></button> })}
-                <button type="button" className="hover:bg-accent w-full rounded px-2 py-2 text-left" onClick={() => { setCsqttTurnSubnet('custom'); setTurnPickerOpen(false) }}>Свои IP-адреса</button>
-              </div>}
-            </div>
-            {csqttTurnSubnet && <label className="text-sm font-medium">Использовать до IP<SettingInfo label="Лимит IP">Ограничивает число используемых адресов из набора TURN. Число одновременных соединений задаётся отдельно в «Потоках».</SettingInfo><Input type="number" min="1" max="256" value={csqttTurnIpLimit} onChange={(event) => setCsqttTurnIpLimit(event.target.value)} /></label>}
-            {csqttTurnSubnet === 'custom' && <label className="text-sm font-medium md:col-span-2">IP серверов TURN<SettingInfo label="Свои TURN IP">Адреса через запятую без портов. Доступно для UDP в режиме «Свои IP-адреса».</SettingInfo><Input value={csqttCustomTurnIps} onChange={(event) => setCsqttCustomTurnIps(event.target.value)} placeholder="IP-адреса через запятую, без портов" /></label>}
-          </div>
-
-          </>}
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-4">
-            <label className="text-sm font-medium">Режим хешей<SettingInfo label="Режим хешей">Ручной — готовые ссылки. Авто API — звонки через VK API, один на 27 потоков. Авто ВК — получение звонков клиентом. Автоматическим режимам нужен VK-токен.</SettingInfo><select className="bg-input-background border-border mt-1 h-9 w-full rounded-md border px-2 text-sm" value={csqttHashMode} onChange={(event) => setCsqttHashMode(event.target.value)}><option value="manual">Ручной</option><option value="auto_api">Авто API</option><option value="auto_js">Авто ВК</option></select></label>
-            <label className="text-sm font-medium">Маскировка<SettingInfo label="Маскировка">Простая — профиль audio, средняя — video. Выбор влияет на оформление трафика клиента и не гарантирует отсутствие ограничений VK.</SettingInfo><select className="bg-input-background border-border mt-1 h-9 w-full rounded-md border px-2 text-sm" value={csqttObfs} onChange={(event) => setCsqttObfs(event.target.value)}><option value="audio">Простая</option><option value="video">Средняя</option></select></label>
+            <label className="text-sm font-medium">Режим хешей<SettingInfo label="Режим хешей">Ручной — готовые ссылки. Авто API — звонки через VK API; число звонков определяется версией клиента и потоками. Авто ВК — получение звонков клиентом. Автоматическим режимам нужен VK-токен.</SettingInfo><select className="bg-input-background border-border mt-1 h-9 w-full rounded-md border px-2 text-sm" value={csqttHashMode} onChange={(event) => setCsqttHashMode(event.target.value)}><option value="manual">Ручной</option><option value="auto_api">Авто API</option><option value="auto_js">Авто ВК</option></select></label>
+            {csqtt253Client ? <label className="text-sm font-medium">Режим SRTP<SettingInfo label="Режим SRTP">Авто — DTLS-SRTP с переходом к WRAP-SRTP. DTLS-SRTP — рукопожатие DTLS. WRAP-SRTP — обёртка с производными ключами без рукопожатия DTLS.</SettingInfo><select className="bg-input-background border-border mt-1 h-9 w-full rounded-md border px-2 text-sm" aria-label="Режим SRTP" value={csqttSrtpMode} onChange={event => setCsqttSrtpMode(event.target.value)}><option value="auto">Авто</option><option value="dtls-srtp">DTLS-SRTP</option><option value="wrap-srtp">WRAP-SRTP</option></select></label> : <label className="text-sm font-medium">Маскировка<SettingInfo label="Маскировка">Простая — профиль audio, средняя — video. Выбор влияет на оформление трафика клиента и не гарантирует отсутствие ограничений VK.</SettingInfo><select className="bg-input-background border-border mt-1 h-9 w-full rounded-md border px-2 text-sm" value={csqttObfs} onChange={(event) => setCsqttObfs(event.target.value)}><option value="audio">Простая</option><option value="video">Средняя</option></select></label>}
             <label className="text-sm font-medium">Транспорт<SettingInfo label="Транспорт">UDP — обычный режим. TCP — соединение с TURN по TCP; TLS используется при адресе turns:. Это транспорт туннеля, а не правило запрета QUIC для сайтов.</SettingInfo><select className="bg-input-background border-border mt-1 h-9 w-full rounded-md border px-2 text-sm" value={csqttTurnTransport} onChange={(event) => { setCsqttTurnTransport(event.target.value); if (event.target.value !== 'udp') setCsqttTurnSubnet('') }}><option value="udp">UDP</option><option value="tcp_tls">TCP (TLS при turns:)</option></select></label>
           <label className="block text-sm font-medium">Отпечаток<SettingInfo label="Отпечаток">Семейство браузерного профиля для запросов VK. Это не только User-Agent: клиент также хранит параметры профиля. Изменение применяется после перезапуска.</SettingInfo><select className="bg-input-background border-border mt-1 h-9 w-full rounded-md border px-2 text-sm" value={csqttFingerprint} onChange={(event) => setCsqttFingerprint(event.target.value)}><option value="firefox">Firefox</option><option value="chrome">Chrome</option><option value="safari">Safari</option><option value="edge">Edge</option><option value="opera">Opera</option></select></label>
           </div>
-          {csqttHashMode === 'manual' && <div className="space-y-2"><label className="block text-sm font-medium">Ссылки или хеши VK <SettingInfo label="Ссылки и хеши VK">Готовые ссылки звонков через запятую. Пустое поле сохраняет прежние. Создание кнопкой требует сохранённого токена; затем сохраните и примените в течение 10 минут.</SettingInfo><span className={csqttHasManualHashes ? 'text-green-400' : 'text-amber-400'}>{csqttHasManualHashes ? '· сохранены' : '· не сохранены'}</span><Input type="password" autoComplete="off" value={csqttManualHashes} onChange={(event) => setCsqttManualHashes(event.target.value)} placeholder={csqttHasManualHashes ? 'Новые ссылки через запятую (пусто = без изменений)' : 'До 6 ссылок через запятую'} /></label><Button size="sm" variant="outline" disabled={generatingCsqtt || !validCsqttNumbers || !csqttHasVkToken} onClick={() => void generateCsqttManualHashes()}>{generatingCsqtt ? 'Создание звонков…' : `Создать и заполнить ${csqttHashes} хеш(а)`}</Button></div>}
+          {csqttHashMode === 'manual' && <div className="grid grid-cols-1 items-end gap-2 sm:grid-cols-[minmax(0,1fr)_auto]"><label className="block text-sm font-medium">Ссылки или хеши VK <SettingInfo label="Ссылки и хеши VK">Готовые ссылки звонков через запятую. Пустое поле сохраняет прежние. Создание кнопкой требует сохранённого токена; затем сохраните и примените в течение 10 минут.</SettingInfo><span className={csqttHasManualHashes ? 'text-green-400' : 'text-amber-400'}>{csqttHasManualHashes ? '· сохранены' : '· не сохранены'}</span><Input type="password" autoComplete="off" value={csqttManualHashes} onChange={(event) => setCsqttManualHashes(event.target.value)} placeholder={csqttHasManualHashes ? 'Новые ссылки через запятую (пусто = без изменений)' : 'До 6 ссылок через запятую'} /></label><Button size="sm" variant="outline" disabled={generatingCsqtt || !validCsqttNumbers || !csqttHasVkToken} onClick={() => void generateCsqttManualHashes()}>{generatingCsqtt ? 'Создание звонков…' : `Создать и заполнить ${csqttHashes} хеш(а)`}</Button></div>}
 
 
+          {csqttApkClient && <div className="text-sm font-medium">TURN подсети
+            <Button variant="outline" className="mt-1 flex h-9 w-full justify-between" disabled={csqttTurnTransport !== 'udp'} onClick={() => { setTurnDraftSubnet(csqttTurnSubnet); setTurnDraftLimit(csqttTurnIpLimit); setTurnPickerOpen(true) }}><span>{csqttTurnPresets.find(p => p.id === csqttTurnSubnet)?.title ?? (csqttTurnSubnet === 'custom' ? 'Сохранённые IP' : 'Автоматически')}</span><span aria-hidden="true">›</span></Button>
+          </div>}
           {csqttError && <p role="alert" className="text-sm text-red-500">{csqttError}</p>}
-          </div><div className="bg-card relative z-10 -mx-5 flex shrink-0 justify-end gap-2 border-t px-5 py-4"><Button variant="outline" onClick={() => setEditingCsqtt(false)}>Назад</Button><Button disabled={savingCsqtt || !validCsqttNumbers || !csqttPeer.trim() || (csqttHashMode === 'manual' && !csqttHasManualHashes && !csqttManualHashes.trim())} onClick={saveCsqttSettings}>Сохранить</Button>{csqttRestartRequired && <Button disabled={savingCsqtt || Number(csqttHashes) !== csqttSavedValues.hashes || Number(csqttWorkers) !== csqttSavedValues.workers || csqttPeer.trim() !== csqttSavedValues.peer || csqttHashMode !== csqttSavedValues.hashMode || csqttFingerprint !== csqttSavedValues.fingerprint || csqttObfs !== csqttSavedValues.obfs || csqttTurnTransport !== csqttSavedValues.turnTransport || csqttTurnSubnet !== csqttSavedValues.turnSubnet || csqttTurnIpLimit !== csqttSavedValues.turnIpLimit || csqttCustomTurnIps.trim() !== csqttSavedValues.customTurnIps || !!csqttPassword || !!csqttVkToken || !!csqttManualHashes} onClick={restartCsqtt}>Применить</Button>}</div>
+          </div><div className="bg-card relative z-10 -mx-4 flex shrink-0 justify-end gap-2 border-t px-4 py-3"><Button variant="outline" onClick={() => setEditingCsqtt(false)}>Назад</Button><Button disabled={savingCsqtt || !!csqttLink.trim() || !validCsqttNumbers || !csqttHost.trim() || !/^\d+$/.test(csqttPort) || Number(csqttPort) < 1 || Number(csqttPort) > 65535 || (csqttHashMode === 'manual' && !csqttHasManualHashes && !csqttManualHashes.trim())} onClick={saveCsqttSettings}>Сохранить</Button>{csqttRestartRequired && <Button disabled={savingCsqtt || !!csqttLink.trim() || csqttSrtpMode !== csqttSavedSrtpMode || JSON.stringify({ profiles: csqttProfiles, activeProfileId: csqttActiveProfileId }) !== csqttSavedProfileState || Number(csqttHashes) !== csqttSavedValues.hashes || Number(csqttWorkers) !== csqttSavedValues.workers || csqttPeer.trim() !== csqttSavedValues.peer || csqttHashMode !== csqttSavedValues.hashMode || csqttFingerprint !== csqttSavedValues.fingerprint || csqttObfs !== csqttSavedValues.obfs || csqttTurnTransport !== csqttSavedValues.turnTransport || csqttTurnSubnet !== csqttSavedValues.turnSubnet || csqttTurnIpLimit !== csqttSavedValues.turnIpLimit || csqttCustomTurnIps.trim() !== csqttSavedValues.customTurnIps || !!csqttPassword || !!csqttVkToken || !!csqttManualHashes} onClick={restartCsqtt}>Применить</Button>}</div>
         </div> : <div className="space-y-4">
           {CORES.map((core, i) => {
             const isActive = currentCore === core.id
@@ -574,7 +665,7 @@ export function CoreManageModal({ onSwitchCore, onOpenUpdate, onOpenSubscription
               <div className="flex min-h-8 flex-wrap items-center gap-2">
                 <span className="text-sm font-medium">nfqws2 · zapret2</span>
                 {nfqwsStatus && <Badge variant="outline" className={nfqwsStatus.running ? 'rounded-sm border-none bg-green-500/10 px-2 text-xs text-green-400' : 'rounded-sm border-none bg-yellow-500/10 px-2 text-xs text-yellow-400'}>{nfqwsStatus.running ? nfqwsStatus.mode === 'global' ? 'Активен' : 'Пробный режим' : nfqwsStatus.installed ? 'Остановлен' : 'Не установлен'}</Badge>}
-                {nfqwsStatus?.installed && <Badge variant="outline" title={`Последняя проверка активной стратегии: ${nfqwsStatus.lastCheck?.checkedAt ? new Date(nfqwsStatus.lastCheck.checkedAt).toLocaleString('ru-RU') : 'не выполнялась'}. Выбор в настройках применяется после сохранения.`} className={cn('rounded-sm px-2 text-xs', nfqwsResultColor)}>{nfqwsStatus.lastCheck ? `TCP ${nfqwsStatus.lastCheck.tcpSites ?? nfqwsStatus.lastCheck.results?.filter(item => item.protocol === 'tcp' && item.ok).length ?? 0}/${nfqwsStatus.lastCheck.siteCount || 3} · QUIC ${nfqwsStatus.lastCheck.http3Sites ?? nfqwsStatus.lastCheck.results?.filter(item => item.protocol === 'h3' && item.ok).length ?? 0}/${nfqwsStatus.lastCheck.siteCount || 3}` : `${nfqwsStatus.strategyMode === 'tcp' ? 'TCP' : 'TCP + QUIC'} · не проверено`}</Badge>}
+                {nfqwsStatus?.installed && <Badge variant="outline" title={`Последняя проверка активной стратегии: ${nfqwsStatus.lastCheck?.checkedAt ? new Date(nfqwsStatus.lastCheck.checkedAt).toLocaleString('ru-RU') : 'не выполнялась'}. Выбор в настройках применяется после сохранения.`} className={cn('rounded-sm px-2 text-xs', nfqwsResultColor)}>{nfqwsStatus.lastCheck ? `TCP ${nfqwsStatus.lastCheck.tcpSites ?? nfqwsStatus.lastCheck.results?.filter(item => item.protocol === 'tcp' && item.ok).length ?? 0}/${nfqwsStatus.lastCheck.siteCount || 3} · QUIC ${nfqwsStatus.lastCheck.http3Sites ?? nfqwsStatus.lastCheck.results?.filter(item => item.protocol === 'h3' && item.ok).length ?? 0}/${nfqwsStatus.lastCheck.requiredQuicSites ?? nfqwsStatus.lastCheck.siteCount ?? 3}` : `${nfqwsStatus.strategyMode === 'tcp' ? 'TCP' : 'TCP + QUIC'} · не проверено`}</Badge>}
                 {nfqwsStatus?.search?.running && <Badge variant="outline" className="rounded-sm border-sky-500/30 bg-sky-500/10 px-2 text-xs text-sky-400" title={`${nfqwsStatus.search.phase || 'Подготовка'} · проверено ${nfqwsStatus.search.completed || 0}${nfqwsStatus.search.total ? ` из ${nfqwsStatus.search.total}` : ''}`}><IconLoader2 className="mr-1 size-3 animate-spin" />Подбор стратегий · Списки</Badge>}
               </div>
             </div>
@@ -590,6 +681,34 @@ export function CoreManageModal({ onSwitchCore, onOpenUpdate, onOpenSubscription
         </div>}
       </DialogContent>
     </Dialog>
+    <Dialog open={turnPickerOpen} onOpenChange={setTurnPickerOpen}>
+      <DialogContent className="flex! max-h-[95dvh] max-w-[min(96vw,560px)]! flex-col gap-3 overflow-hidden p-5!">
+        <DialogHeader><DialogTitle>Выбор TURN подсетей</DialogTitle></DialogHeader>
+        <p className="text-sm text-muted-foreground">Если все подсети выключены — используются адреса из ответа VK.</p>
+        <div className="min-h-0 space-y-2 overflow-y-auto">
+          {csqttTurnPresets.map(subnet => {
+            const eligible = turnDraftLimit === '256' || subnet.ips.length >= Number(turnDraftLimit)
+            const selected = eligible && turnDraftSubnet === subnet.id
+            const ping = turnPings.find(p => p.id === subnet.id)
+            const ranked = turnPings.filter(p => p.minMs !== null && (turnDraftLimit === '256' || p.total >= Number(turnDraftLimit))).sort((a, b) => a.minMs! - b.minMs!)
+            const rank = ranked.findIndex(p => p.id === subnet.id)
+            const color = rank < 0 ? 'text-red-400' : rank < Math.ceil(ranked.length / 3) ? 'text-green-400' : rank < Math.ceil(2 * ranked.length / 3) ? 'text-amber-400' : 'text-red-400'
+            return <button type="button" role="switch" aria-checked={selected} aria-label={subnet.title} disabled={!eligible} key={subnet.id} onClick={() => setTurnDraftSubnet(selected ? '' : subnet.id)} className={cn('flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left disabled:opacity-40', selected ? 'bg-primary/15' : 'bg-input-background')}>
+              <span className="min-w-0 flex-1"><span className="block text-base font-medium">{subnet.title}</span><span className="text-sm text-muted-foreground">{subnet.ips.length} IP в пуле</span></span>
+              {eligible && (pingingTurn ? <IconLoader2 className="size-4 animate-spin text-primary" /> : ping && <span className={cn('text-sm tabular-nums', color)} title="Минимальная задержка UDP от роутера">{ping.minMs === null ? 'Нет ответа' : Math.round(ping.minMs) + ' мс'}</span>)}
+              <span aria-hidden="true" className={cn('flex h-6 w-10 shrink-0 items-center rounded-full p-0.5', selected ? 'bg-primary' : 'bg-muted')}><span className={cn('size-5 rounded-full bg-white transition-transform', selected && 'translate-x-4')} /></span>
+            </button>
+          })}
+        </div>
+        <label className="flex items-center justify-between gap-3 rounded-xl bg-input-background px-4 py-3 text-sm font-medium">Количество используемых IP
+          <select aria-label="Количество используемых IP" className="h-9 rounded-full border border-border bg-card px-3 text-sm" value={turnDraftLimit} onChange={event => { const limit = event.target.value; setTurnDraftLimit(limit); if (limit !== '256' && !csqttTurnPresets.some(p => p.id === turnDraftSubnet && p.ips.length >= Number(limit))) setTurnDraftSubnet(csqttTurnPresets.find(p => p.ips.length >= Number(limit))?.id ?? '') }}>
+            <option value="256">ВСЕ</option>{['1','2','4','9'].map(n => <option key={n} value={n}>{n}</option>)}{!['256','1','2','4','9'].includes(turnDraftLimit) && <option value={turnDraftLimit}>{turnDraftLimit}</option>}
+          </select>
+        </label>
+        <div className="grid grid-cols-2 gap-3"><Button variant="outline" className="h-11 rounded-full" disabled={pingingTurn} onClick={pingTurnServers}>{pingingTurn ? 'Пинг…' : 'Проверить пинг'}</Button><Button className="h-11 rounded-full" onClick={() => { setCsqttTurnSubnet(turnDraftSubnet); setCsqttTurnIpLimit(turnDraftLimit); setTurnPickerOpen(false) }}>Готово</Button></div>
+      </DialogContent>
+    </Dialog>
+
     <Dialog open={vkAuthOpen} onOpenChange={open => { setVkAuthOpen(open); if (!open) { setVkRedirect(''); setVkAuthError('') } }}>
       <DialogContent className="max-w-[min(94vw,580px)]!">
         <DialogHeader className="shrink-0"><DialogTitle>Получить токен VK</DialogTitle></DialogHeader>

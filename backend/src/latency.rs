@@ -26,10 +26,25 @@ fn free_memory_kib() -> usize {
 }
 
 pub(crate) async fn curl_latency(interface_or_proxy: &[&str]) -> Result<u32, &'static str> {
+    curl_latency_url(interface_or_proxy, TEST_URL).await
+}
+
+async fn direct_latency() -> Result<u32, &'static str> {
+    // One unreachable test host must not label a working direct WAN as offline.
+    let primary = curl_latency_url(&["--ipv4", "--noproxy", "*"], TEST_URL);
+    let fallback = curl_latency_url(&["--ipv4", "--noproxy", "*"], "https://ya.ru/");
+    tokio::pin!(primary, fallback);
+    tokio::select! {
+        result = &mut primary => match result { Ok(ms) => Ok(ms), Err(_) => fallback.await },
+        result = &mut fallback => match result { Ok(ms) => Ok(ms), Err(_) => primary.await },
+    }
+}
+
+async fn curl_latency_url(interface_or_proxy: &[&str], url: &str) -> Result<u32, &'static str> {
     let mut command = Command::new("/opt/bin/curl");
     command.args(interface_or_proxy)
         .args(["--silent", "--output", "/dev/null", "--write-out", "%{http_code} %{time_total}",
-            "--connect-timeout", "5", "--max-time", "9", TEST_URL])
+            "--connect-timeout", "5", "--max-time", "9", url])
         .stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true);
     let output = tokio::time::timeout(Duration::from_secs(11), command.output()).await
         .map_err(|_| "Время проверки истекло")?
@@ -110,7 +125,7 @@ pub async fn test_latency(Json(request): Json<LatencyRequest>) -> Json<Value> {
         }
         curl_latency(&["--ipv4", "--socks5-hostname", "127.0.0.1:1088"]).await
     } else if request.tag == "direct" {
-        curl_latency(&["--noproxy", "*"]).await
+        direct_latency().await
     } else if request.tag == "nfqws-direct" {
         crate::nfqws2::latency_probe().await
     } else {

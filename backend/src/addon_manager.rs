@@ -156,6 +156,7 @@ fn target(addon: &str, file: &str) -> Option<&'static str> {
         ("csqtt", "csqtt-tun-fd") => Some("/opt/etc/csqtt/csqtt-tun-fd"),
         ("csqtt", "csqtt-run-219.sh") => Some("/opt/etc/csqtt/csqtt-run-219.sh"),
         ("csqtt", "csqtt-run-250.sh") => Some("/opt/etc/csqtt/csqtt-run-250.sh"),
+        ("csqtt", "csqtt-run-253.sh") => Some("/opt/etc/csqtt/csqtt-run-253.sh"),
         ("csqtt", "csqtt-native-events") => Some("/opt/etc/csqtt/csqtt-native-events"),
         ("csqtt", "csqtt-dns-sync.sh") => Some("/opt/etc/csqtt/csqtt-dns-sync.sh"),
         ("csqtt", "csqtt-flock") => Some("/opt/etc/csqtt/csqtt-flock"),
@@ -201,12 +202,32 @@ fn bundle_files(name: &str) -> &'static [&'static str] {
     }
 }
 
+fn replacement_files(name: &str, bundle: &[u8]) -> Result<&'static [&'static str], String> {
+    if name == "csqtt" {
+        let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(Cursor::new(bundle)));
+        for entry in archive.entries().map_err(|e| e.to_string())? {
+            let mut entry = entry.map_err(|e| e.to_string())?;
+            if entry.path().map_err(|e| e.to_string())?.to_string_lossy().trim_start_matches("./") != "client-version" { continue; }
+            if !entry.header().entry_type().is_file() || entry.size() > 128 { return Err("Недопустимая версия пакета CSQTT".into()); }
+            let mut version = String::new();
+            entry.read_to_string(&mut version).map_err(|e| e.to_string())?;
+            if version.trim() == "2.5.3-apk-router" {
+                return Ok(&["client", "client-version", "csqtt-tun-fd", "csqtt-run-253.sh", "csqtt-native-events",
+                    "csqtt-dns-sync.sh", "csqtt-flock", "csqtt-js-calls.sh", "csqtt-api-calls.sh", "vk-manual-hashes.sh",
+                    "S99csqtt", "LICENSE.CSQTT", "SOURCE", "runtime/linker", "runtime/lib/libc.so", "runtime/lib/libdl.so",
+                    "runtime/lib/libm.so", "runtime/lib/ld-android.so", "runtime/lib/libcsqtt-env.so", "runtime/licenses/NOTICE.bionic"]);
+            }
+        }
+    }
+    Ok(bundle_files(name))
+}
+
 async fn remove_inner(state: AppState, name: &str) -> Result<Value, String> {
     let def = addon(name).ok_or("Неизвестный компонент")?;
     if !Path::new(def.binary).is_file() { return Err("Компонент уже удалён".into()); }
     if std::env::consts::ARCH != "aarch64" { return Err("Для этой архитектуры пакет пока не опубликован".into()); }
     let bundle = verified_bundle(&def).await?;
-    unpack(&bundle, bundle_files(name))?; // Refuse removal without a complete replacement.
+    unpack(&bundle, replacement_files(name, &bundle)?)?; // Refuse removal without a complete replacement.
     let previous = fs::read(CONFIG).await.map_err(|error| error.to_string())?;
     let mut config: Value = serde_json::from_slice(&previous).map_err(|error| error.to_string())?;
     if config.get("routing").is_some_and(|routing| references(routing, def.tag) ||
@@ -248,7 +269,7 @@ async fn install_runtime(name: &str) -> Result<(), String> {
     if Path::new(def.binary).exists() { return Err("Компонент уже установлен".into()); }
     if std::env::consts::ARCH != "aarch64" { return Err("Для этой архитектуры пакет пока не опубликован".into()); }
     let bundle = verified_bundle(&def).await?;
-    let names = bundle_files(name);
+    let names = replacement_files(name, &bundle)?;
     let files = unpack(&bundle, names)?;
     for name_in_bundle in names {
         let path = target(name, name_in_bundle).ok_or("Неизвестный файл пакета")?;

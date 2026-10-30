@@ -79,7 +79,15 @@ case "${1:-}" in
         finish_calls || exit 1
         . "$DIR/csqtt.conf"
         case "$WORKERS" in ''|*[!0-9]*) echo "Неверное число потоков" >&2; exit 1 ;; esac
-        count=$(( (WORKERS + 26) / 27 ))
+        version=$(tr -d '\r\n' < "$DIR/client-version" 2>/dev/null) || version=''
+        if [ "$version" = 2.5.3-apk-router ]; then
+            # Match Android 2.5.3: ten workers per group, up to six calls.
+            # Additional groups reuse those hashes in the native scheduler.
+            count=$(( (WORKERS + 9) / 10 ))
+            [ "$count" -le 6 ] || count=6
+        else
+            count=$(( (WORKERS + 26) / 27 ))
+        fi
         [ "$count" -ge 1 ] && [ "$count" -le 6 ] || { echo "Число звонков VK вне диапазона" >&2; exit 1; }
         umask 077
         : > "$CALLS_FILE"

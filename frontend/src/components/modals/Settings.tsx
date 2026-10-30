@@ -92,7 +92,7 @@ export function SettingsModal() {
         <div className="min-h-0 overflow-x-hidden overflow-y-auto pr-2">
           <TabsContent value="general"><FieldGroup className="gap-0!">
             <Field orientation="horizontal" className="px-0 py-3"><FieldContent><FieldLabel htmlFor="theme">Тема приложения</FieldLabel><FieldDescription>Ручной режим или синхронизация с системой</FieldDescription></FieldContent>
-              <select id="theme" value={settings.theme} className="bg-input-background border-input rounded-md border px-3 py-2 text-sm" onChange={event => dispatch({ type: 'SET_SETTINGS', settings: { theme: event.target.value as ThemeMode } })}><option value="auto">Авто</option><option value="light">Светлая</option><option value="dark">Тёмная</option></select>
+              <select id="theme" value={settings.theme} className="bg-input-background border-input rounded-md border px-3 py-2 text-sm" onChange={event => dispatch({ type: 'SET_SETTINGS', settings: { theme: event.target.value as ThemeMode } })}><option value="auto">Авто</option><option value="light">Светлая</option><option value="dark">Тёмная</option><option value="midnight">Полночь · Source Sans 3</option></select>
             </Field><Separator />
             <AuthSettingsField authEnabled={settings.authEnabled} onToggle={toggleAuth} showToast={showToast} /><Separator />
             <Field orientation="horizontal" className="px-0 py-3"><FieldContent><FieldLabel htmlFor="timezone">Часовой пояс</FieldLabel><FieldDescription>Сдвиг времени для записей в журнале</FieldDescription></FieldContent>

@@ -12,16 +12,23 @@ use std::time::Duration;
 
 const CONFIG: &str = "/opt/etc/csqtt/csqtt.conf";
 const VK_TOKEN: &str = "/opt/etc/csqtt/vk_token";
+#[path = "csqtt_profiles.rs"]
+mod profiles;
 static TURN_PING_GATE: Semaphore = Semaphore::const_new(1);
 
 async fn apk_client() -> bool {
     tokio::fs::read_to_string("/opt/etc/csqtt/client-version").await
-        .map(|version| version.trim() == "2.5.0-apk-router").unwrap_or(false)
+        .map(|version| matches!(version.trim(), "2.5.0-apk-router" | "2.5.3-apk-router")).unwrap_or(false)
+}
+
+async fn client_253() -> bool {
+    tokio::fs::read_to_string("/opt/etc/csqtt/client-version").await
+        .is_ok_and(|v| v.trim() == "2.5.3-apk-router")
 }
 
 pub async fn turn_ping() -> Json<Value> {
     if !apk_client().await {
-        return Json(json!({"success": false, "error": "Выбор серверов TURN доступен только в CSQTT 2.5.0"}));
+        return Json(json!({"success": false, "error": "Выбор серверов TURN доступен в CSQTTR 2.5.x"}));
     }
     let Ok(_permit) = TURN_PING_GATE.try_acquire() else {
         return Json(json!({"success": false, "error": "Замер TURN уже выполняется"}));
@@ -112,10 +119,7 @@ async fn write_private(path: &str, value: &[u8]) -> std::io::Result<()> {
 }
 
 fn value(content: &str, key: &str) -> Option<String> {
-    content.lines().find_map(|line| {
-        let raw = line.strip_prefix(&format!("{key}="))?.trim();
-        Some(raw.trim_matches('"').trim_matches('\'').to_string())
-    })
+    profiles::value(content, key)
 }
 
 fn shell_quote(value: &str) -> String {
@@ -132,6 +136,10 @@ fn number(content: &str, key: &str) -> Option<u32> {
 pub async fn settings() -> Json<Value> {
     match tokio::fs::read_to_string(CONFIG).await {
         Ok(content) => {
+          let store = match profiles::load(&content) {
+              Ok(store) => store,
+              Err(error) => return Json(json!({"success": false, "error": error})),
+          };
           let mut response = json!({
             "success": true,
             "hashes": number(&content, "HASHES"),
@@ -141,6 +149,7 @@ pub async fn settings() -> Json<Value> {
             "fingerprint": value(&content, "FINGERPRINT").unwrap_or_else(|| "firefox".into()).to_ascii_lowercase(),
             "hashMode": value(&content, "VK_HASH_MODE").unwrap_or_else(|| "auto_js".into()),
             "obfs": value(&content, "OBFS").unwrap_or_else(|| "audio".into()),
+            "srtpMode": value(&content, "SRTP_MODE").unwrap_or_else(|| "auto".into()),
             "turnTransport": value(&content, "TURN_TRANSPORT").unwrap_or_else(|| "udp".into()),
             "turnSubnet": value(&content, "TURN_SUBNET").unwrap_or_default(),
             "turnIpLimit": number(&content, "TURN_IP_LIMIT").unwrap_or(8),
@@ -151,6 +160,7 @@ pub async fn settings() -> Json<Value> {
             "hasManualHashes": value(&content, "VK_HASHES").is_some_and(|v| !v.is_empty()),
             "clientVersion": tokio::fs::read_to_string("/opt/etc/csqtt/client-version").await.ok().map(|v| v.trim().to_string()).unwrap_or_else(|| "2.0".into()),
           });
+          response.as_object_mut().unwrap().extend(profiles::metadata(&store).as_object().unwrap().clone());
           if !apk_client().await {
               for key in ["turnSubnet", "turnIpLimit", "customTurnIps", "turnPresets"] {
                   response.as_object_mut().unwrap().remove(key);
@@ -174,6 +184,11 @@ pub struct SettingsRequest {
     #[serde(rename = "hashMode")]
     hash_mode: Option<String>,
     obfs: Option<String>,
+    #[serde(rename = "srtpMode")]
+    srtp_mode: Option<String>,
+    profiles: Option<Vec<profiles::ProfileInput>>,
+    #[serde(rename = "activeProfileId")]
+    active_profile_id: Option<String>,
     #[serde(rename = "turnTransport")]
     turn_transport: Option<String>,
     #[serde(rename = "turnSubnet")]
@@ -192,27 +207,33 @@ pub async fn save_settings(State(_state): State<AppState>, Json(request): Json<S
         return Json(json!({ "success": false, "error": "Сохранение CSQTT уже выполняется" }));
     };
     let apk_client = apk_client().await;
+    let client_253 = client_253().await;
     if !apk_client && (request.turn_subnet.is_some() || request.turn_ip_limit.is_some() || request.custom_turn_ips.is_some()) {
         return Json(json!({"success": false, "error": "Параметры выбора TURN не поддерживаются в CSQTT 2.1.9. Обновите страницу"}));
     }
-    let workers_valid = if apk_client { (3..=99).contains(&request.workers) }
+    let workers_valid = if apk_client { (3..=if client_253 { 100 } else { 99 }).contains(&request.workers) }
         else { (9..=126).contains(&request.workers) && request.workers % 9 == 0 };
     if !(1..=6).contains(&request.hashes) || !workers_valid {
-        let error = if apk_client { "Допустимо 1–6 хешей и 3–99 потоков" }
+        let error = if apk_client { "Допустимо 1–6 хешей и 3–100 потоков (до 99 в 2.5.0)" }
             else { "Допустимо 1–6 хешей и 9–126 потоков с шагом 9" };
         return Json(json!({ "success": false, "error": error }));
     }
     let hash_mode = request.hash_mode.as_deref().unwrap_or("auto_js");
-    let obfs = request.obfs.as_deref().unwrap_or("audio");
+    let obfs = if client_253 { "unified" } else { request.obfs.as_deref().unwrap_or("audio") };
     let turn_transport = request.turn_transport.as_deref().unwrap_or("udp");
     if !matches!(hash_mode, "manual" | "auto_api" | "auto_js")
-        || !matches!(obfs, "audio" | "video")
+        || !matches!(obfs, "audio" | "video" | "unified")
         || !matches!(turn_transport, "udp" | "tcp_tls") {
         return Json(json!({ "success": false, "error": "Недопустимый режим CSQTT" }));
     }
     let Ok(content) = tokio::fs::read_to_string(CONFIG).await else {
         return Json(json!({ "success": false, "error": "Конфигурация CSQTT не найдена" }));
     };
+    let srtp_mode = request.srtp_mode.clone().or_else(|| value(&content, "SRTP_MODE")).unwrap_or_else(|| "auto".into());
+    if !matches!(srtp_mode.as_str(), "auto" | "dtls-srtp" | "wrap-srtp")
+        || (!client_253 && request.srtp_mode.is_some()) {
+        return Json(json!({"success": false, "error": "Режим SRTP доступен в клиенте CSQTTR 2.5.3"}));
+    }
     let fingerprint = request.fingerprint.clone().or_else(|| value(&content, "FINGERPRINT"))
         .unwrap_or_else(|| "firefox".into()).trim().to_ascii_lowercase();
     if !matches!(fingerprint.as_str(), "chrome" | "firefox" | "safari" | "edge" | "opera") {
@@ -273,6 +294,10 @@ pub async fn save_settings(State(_state): State<AppState>, Json(request): Json<S
     if password.len() > 512 || password.chars().any(|c| c == '\n' || c == '\r' || c == '\0') {
         return Json(json!({ "success": false, "error": "Недопустимый пароль CSQTT" }));
     }
+    let profile_store = match profiles::update(&content, request.profiles.as_deref(), request.active_profile_id.as_deref(), peer, password) {
+        Ok(store) => store,
+        Err(error) => return Json(json!({"success": false, "error": error})),
+    };
     let token = request.vk_token.as_deref().unwrap_or("").trim();
     if !token.is_empty() && (starter_running() || vk_api_notice(false).is_some()) {
         return Json(json!({ "success": false, "error": "Сначала остановите CSQTT и завершите звонки со старым токеном. Замена токена сейчас заблокирована." }));
@@ -322,6 +347,15 @@ pub async fn save_settings(State(_state): State<AppState>, Json(request): Json<S
         updated = updated.lines().filter(|line| !line.starts_with(&prefix)).collect::<Vec<_>>().join("\n") + "\n";
         if apk_client { updated.push_str(&format!("{key}={}\n", shell_quote(&val))); }
     }
+    if client_253 {
+        updated = updated.lines().filter(|line| !line.starts_with("SRTP_MODE=")).collect::<Vec<_>>().join("\n") + "\n";
+        updated.push_str(&format!("SRTP_MODE={}\n", shell_quote(&srtp_mode)));
+        if !updated.lines().any(|line| line.starts_with("OBFS=")) { updated.push_str("OBFS='unified'\n"); }
+    }
+    updated = match profiles::persist(&updated, &profile_store) {
+        Ok(updated) => updated,
+        Err(error) => return Json(json!({"success": false, "error": error})),
+    };
     let backup = format!("{CONFIG}.codex-prev");
     if write_private(&backup, content.as_bytes()).await.is_err() {
         return Json(json!({ "success": false, "error": "Не удалось создать резервную копию CSQTT" }));
@@ -413,6 +447,7 @@ pub(crate) fn starter_running() -> bool {
                 arg.ends_with(b"/csqtt-client") || arg.ends_with(b"/csqtt-run.sh")
                     || arg.ends_with(b"/csqtt-run-219.sh")
                     || arg.ends_with(b"/csqtt-run-250.sh")
+                    || arg.ends_with(b"/csqtt-run-253.sh")
             })
         })
     })

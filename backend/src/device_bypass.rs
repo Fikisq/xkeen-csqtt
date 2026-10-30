@@ -104,10 +104,14 @@ pub async fn mihomo_global_direct(State(state): State<AppState>, Json(request): 
 }
 
 #[derive(Deserialize)]
-pub struct MihomoDevicesRequest { pub(crate) ips: Vec<Ipv4Addr> }
+pub struct MihomoDevicesRequest {
+    pub(crate) ips: Vec<Ipv4Addr>,
+    #[serde(default)]
+    pub(crate) validate_only: bool,
+}
 
 pub async fn mihomo_devices(State(state): State<AppState>, Json(request): Json<MihomoDevicesRequest>) -> Json<Value> {
-    if state.core.read().unwrap().name != "mihomo" {
+    if !request.validate_only && state.core.read().unwrap().name != "mihomo" {
         return Json(json!({"success": false, "error": "Активное ядро — не Mihomo"}))
     }
     if request.ips.len() > 64 { return Json(json!({"success": false, "error": "Слишком много устройств"})) }
@@ -122,12 +126,24 @@ pub async fn mihomo_devices(State(state): State<AppState>, Json(request): Json<M
     let old = read_macs(&previous);
     let saved = read_ip_macs(&previous);
     let mut entries = BTreeMap::new();
+    let mut known_hosts = None;
     for ip in request.ips {
         let mac = match resolve_mac(ip, &saved).await {
             Ok(mac) => mac,
-            Err(error) => return Json(json!({"success": false, "error": error})),
+            Err(error) => {
+                if known_hosts.is_none() {
+                    known_hosts = Some(registered_device_macs(&state).await);
+                }
+                match known_hosts.as_ref().and_then(|hosts| hosts.get(&ip)) {
+                    Some(mac) => mac.clone(),
+                    None => return Json(json!({"success": false, "error": error})),
+                }
+            },
         };
         entries.insert(ip, mac);
+    }
+    if request.validate_only {
+        return Json(json!({"success": true}));
     }
     let new = entries.values().cloned().collect();
     let changed: BTreeSet<Ipv4Addr> = saved.keys().chain(entries.keys()).copied()
@@ -259,6 +275,27 @@ async fn clear_device_connections(ips: BTreeSet<Ipv4Addr>) -> Option<String> {
         }
     }
     None
+}
+
+fn device_macs(data: &Value) -> BTreeMap<Ipv4Addr, String> {
+    data.get("host").and_then(Value::as_array).into_iter().flatten()
+        .filter_map(|host| {
+            let ip = host.get("ip")?.as_str()?.parse().ok()?;
+            let mac = read_macs(host.get("mac")?.as_str()?).into_iter().next()?;
+            Some((ip, mac))
+        }).collect()
+}
+
+async fn registered_device_macs(state: &AppState) -> BTreeMap<Ipv4Addr, String> {
+    let mut request = state.http_client.get("http://127.0.0.1:79/rci/show/device-list")
+        .timeout(std::time::Duration::from_secs(5));
+    if let Some(token) = &state.rci_token { request = request.header("X-Ndma-Tkn", token); }
+    if let Ok(response) = request.send().await {
+        if response.status().is_success() {
+            if let Ok(data) = response.json::<Value>().await { return device_macs(&data); }
+        }
+    }
+    BTreeMap::new()
 }
 
 async fn resolve_mac(ip: Ipv4Addr, saved: &BTreeMap<Ipv4Addr, String>) -> Result<String, String> {

@@ -1,6 +1,7 @@
 @import 'tailwindcss';
 @import 'tw-animate-css';
 @import 'shadcn/tailwind.css';
+@import './assets/fonts/source-sans-3.css';
 /* inter-cyrillic-ext-wght-normal */
 @font-face {
   font-family: 'Inter Variable';
@@ -480,3 +481,49 @@
 
 /* Keep textual accents readable independently of the primary button fill. */
 .dark .text-primary { color: oklch(0.79 0.11 260); }
+
+/* Midnight: readable, restrained typography for dense routing screens. */
+html.dark[data-palette="midnight"] {
+  --background: #0b1220; --foreground: #e2eaf5;
+  --card: #111d30; --card-foreground: #e2eaf5;
+  --popover: #111d30; --popover-foreground: #e2eaf5;
+  --primary: #3369cc; --primary-foreground: #fff;
+  --secondary: #1c2b43; --secondary-foreground: #e2eaf5;
+  --muted: #1c2b43; --muted-foreground: #a3b4cc;
+  --accent: #213c64; --accent-foreground: #e2eaf5;
+  --border: #2b3c55; --input: #2b3c55; --ring: #3369cc;
+  --input-background: #0b1220; --input-background-hover: #1c2b43;
+  --sidebar: #111d30; --sidebar-foreground: #e2eaf5;
+  --sidebar-primary: #3369cc; --sidebar-primary-foreground: #fff;
+  --sidebar-accent: #213c64; --sidebar-accent-foreground: #e2eaf5;
+  --sidebar-border: #2b3c55; --sidebar-ring: #3369cc;
+  --menu-active-bg: #213c64; --chart-2: #3369cc;
+  --status-badge-bg: #1c2b43; --status-badge-color: #a3b4cc; --status-badge-border: #2b3c55;
+  --status-running-color: #5bc97a; --status-pending-color: #f0b45c;
+  --status-badge-stopped-color: #e56b6b;
+  --log-badge-debug-bg: #0b1220; --log-badge-info-bg: #1c2b43;
+  --log-badge-debug-color: #e2eaf5; --log-badge-info-color: #e2eaf5; --log-badge-debug-border: #2b3c55;
+}
+
+html[data-palette="midnight"] {
+  --font-sans: 'Source Sans 3 Variable', 'Segoe UI', sans-serif, 'TwemojiMozilla';
+  --font-weight-medium: 500;
+  --font-weight-semibold: 550;
+  --font-weight-bold: 600;
+  --text-ui: 1rem;
+  --text-ui--line-height: 1.375rem;
+  --text-ui-section: 1.125rem;
+  --text-ui-title: 1.25rem;
+  --radius: .75rem;
+}
+html[data-palette="midnight"] :is(body, .font-sans, button, input, select, textarea) { font-family: var(--font-sans); }
+html[data-palette="midnight"] :is(button, input, select, textarea) { font-size: 1rem; }
+html[data-palette="midnight"] :is(h2, h3, [data-slot="dialog-title"]) { font-weight: 600; letter-spacing: 0; }
+html[data-palette="midnight"] .protocol-grid { grid-auto-rows: 90px; gap: .625rem; }
+html[data-palette="midnight"] .protocol-grid :is(button, span[title]) { font-size: 1rem; font-weight: 400; }
+html[data-palette="midnight"] .protocol-grid button { line-height: 1.25; }
+html[data-palette="midnight"] .routing-table :is(td, .text-ui) { font-size: .9375rem; font-weight: 400; line-height: 1.4; }
+html[data-palette="midnight"] .routing-table th { font-size: .9375rem; font-weight: 550; color: var(--muted-foreground); }
+html[data-palette="midnight"] .routing-table td[data-label="Исходящие"] .text-ui { font-weight: 400; }
+html[data-palette="midnight"] .status-badge-running,
+html[data-palette="midnight"] .status-badge-pending { box-shadow: none; }

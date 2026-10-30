@@ -5,11 +5,12 @@ export const THEME_MEDIA_QUERY = '(prefers-color-scheme: dark)'
 
 export function getStoredTheme(): ThemeMode {
   const theme = window.localStorage.getItem(THEME_STORAGE_KEY)
-  return theme === 'light' || theme === 'dark' || theme === 'auto' ? theme : 'auto'
+  return theme === 'light' || theme === 'dark' || theme === 'auto' || theme === 'midnight' ? theme : 'midnight'
 }
 
 export function applyTheme(theme: ThemeMode) {
-  const isDark = theme === 'dark' || (theme === 'auto' && window.matchMedia(THEME_MEDIA_QUERY).matches)
+  const isDark = ['dark', 'midnight'].includes(theme) || (theme === 'auto' && window.matchMedia(THEME_MEDIA_QUERY).matches)
+  document.documentElement.dataset.palette = theme
   document.documentElement.classList.toggle('dark', isDark)
   window.localStorage.setItem(THEME_STORAGE_KEY, theme)
 }

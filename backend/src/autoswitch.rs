@@ -389,7 +389,7 @@ async fn switch(state: &AppState, settings: &Settings) -> Result<(), String> {
     if core == "mihomo" {
         let Json(result) = crate::device_bypass::mihomo_devices(
             State(state.clone()),
-            Json(crate::device_bypass::MihomoDevicesRequest { ips: vec![] }),
+            Json(crate::device_bypass::MihomoDevicesRequest { ips: vec![], validate_only: false }),
         )
         .await;
         let global = crate::device_bypass::set_global_direct("mihomo", false).await;
@@ -450,7 +450,7 @@ async fn restore_inner(state: &AppState) -> Result<(), String> {
         }
         let Json(result) = crate::device_bypass::mihomo_devices(
             State(state.clone()),
-            Json(crate::device_bypass::MihomoDevicesRequest { ips }),
+            Json(crate::device_bypass::MihomoDevicesRequest { ips, validate_only: false }),
         )
         .await;
         if result["success"] != true {

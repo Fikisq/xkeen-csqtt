@@ -307,6 +307,9 @@ function AppContent({ onLogout }: { onLogout: () => void }) {
           if (!source.success || !xray) throw new Error('Не удалось прочитать полный обход Xray')
           const transfer = transferXrayFullBypass(xray, content)
           transferredDevices = transfer.devices.length
+          const bypassIps = readMihomoDevices(transfer.content).filter(profile => profile.choices['__disabled:VPN'] !== 'true' && profile.choices.VPN === 'DIRECT').map(profile => profile.ip)
+          const preflight = await switchApiCall<{success: boolean; error?: string}>('POST', 'mihomo/device-direct', {ips: bypassIps, validate_only: true})
+          if (!preflight.success) throw new Error(preflight.error || 'Не удалось проверить устройства полного обхода')
           if (transfer.content !== content) {
             const fresh = await switchApiCall<{configs: Array<{file: string; content: string}>}>('GET', 'configs?core=mihomo')
             if (fresh.configs?.find(item => item.file === file)?.content !== content) throw new Error('Настройки Mihomo изменились. Повторите переключение')

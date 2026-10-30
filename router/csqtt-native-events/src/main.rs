@@ -164,7 +164,7 @@ impl State {
         if dns_input.is_empty() { return Err("empty TUN DNS".into()); }
         let mut dns: Vec<String> = dns_input.split(',').filter_map(|s| s.trim().parse::<Ipv4Addr>().ok()).map(|v| v.to_string()).collect();
         if dns.is_empty() { dns.push("77.88.8.8".into()); }
-        let route = match fields.get(4).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+        let route = match fields.get(4).and_then(|s| routing_payload(s)) {
             Some(encoded) => Routing::server(&decode_routing(encoded)?)?,
             None => self.local.clone(),
         };
@@ -299,4 +299,29 @@ fn run() -> Result<()> {
 
 fn main() {
     if let Err(error) = run() { eprintln!("native-events: {error}"); std::process::exit(1); }
+}
+
+// CSQTTR 2.5.3 uses the fifth field for optional control metadata as well
+// as routing. Match Android TunnelManager: workers/padding are not base64.
+fn routing_payload(field: &str) -> Option<&str> {
+    let field = field.trim();
+    (!field.is_empty() && !field.starts_with("workers=") && !field.starts_with("pad=")).then_some(field)
+}
+
+#[cfg(test)]
+mod config_tests {
+    use super::*;
+    #[test]
+    fn control_metadata_is_not_routing() {
+        for tail in ["workers=40", "pad=64:workers=40", "", "  workers=10  "] {
+            assert_eq!(routing_payload(tail), None);
+        }
+    }
+    #[test]
+    fn actual_routing_still_decodes_and_bad_data_is_rejected() {
+        let encoded = STANDARD.encode(br#"{"domains":["example.org"]}"#);
+        let rule = Routing::server(&decode_routing(routing_payload(&encoded).unwrap()).unwrap()).unwrap();
+        assert_eq!(rule.domains, vec!["example.org"]);
+        assert!(decode_routing(routing_payload("invalid!").unwrap()).is_err());
+    }
 }

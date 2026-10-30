@@ -9,6 +9,7 @@ import {
   IconPlus,
   IconTrash,
   IconPower,
+  IconInfoCircle,
 } from '@tabler/icons-react'
 import { Button } from '@/components/ui/button'
 import { apiCall } from '@/lib/api'
@@ -68,11 +69,11 @@ const time = (value?: number) =>
 
 function ProbeRows({ urls, rows }: { urls: string[]; rows?: Probe[] }) {
   return (
-    <div className="space-y-1.5">
+    <div className="divide-y divide-border/60">
       {urls.map((url) => {
         const result = rows?.find((row) => row.url === url)
         return (
-          <div key={url} className="bg-background/60 border-border/60 flex items-center justify-between gap-3 rounded-lg border px-3 py-2">
+          <div key={url} className="flex min-h-12 items-center justify-between gap-3 px-1 py-3">
             <div className="flex min-w-0 items-center gap-2">
               {result && <span
                 className={cn(
@@ -84,7 +85,7 @@ function ProbeRows({ urls, rows }: { urls: string[]; rows?: Probe[] }) {
               >
                 {result.ok ? <IconCheck size={15} /> : <IconX size={15} />}
               </span>}
-              <span className="truncate text-base font-medium" title={url}>
+              <span className="truncate text-base font-normal" title={url}>
                 {host(url)}
               </span>
             </div>
@@ -207,16 +208,25 @@ export function AutoSwitchPanel() {
       {(data.settings.enabled || active || phase==='error') && <span className={cn('inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-ui', statusTone)}><span className="size-1.5 rounded-full bg-current" />{phases[phase]}</span>}
     </header>
     {(loadError || data.status.error || data.snapshotError) && <p role="alert" className="text-destructive rounded-lg border border-destructive/25 p-3">{loadError || data.snapshotError || data.status.error}</p>}
-    <section className={cn(card, 'grid grid-cols-1 items-end gap-x-6 gap-y-4 md:grid-cols-[minmax(0,1fr)_200px_minmax(0,1fr)]')}>
-      <label className="w-full space-y-1.5 md:max-w-[520px] md:justify-self-center md:col-start-1 md:row-start-1"><span className="font-medium">Резерв</span><select className={input} value={draft.target} disabled={!!busy || active} onChange={e => edit({target:e.target.value as Settings['target']})}><option value="csqtt">CSQTT</option><option value="wdtt-plus">WDTT Plus</option></select></label>
-      <label className="w-full space-y-1.5 md:max-w-[520px] md:justify-self-center md:col-start-1 md:row-start-2"><span className="font-medium">Интервал</span><span className="flex items-center gap-2"><select className={input} value={custom ? 'custom' : draft.intervalSeconds} disabled={!!busy} onChange={e => {const own=e.target.value==='custom';setCustomInterval(own);if(own){const hours=draft.intervalSeconds%3600===0?draft.intervalSeconds/3600:1;setCustomHours(String(hours));edit({intervalSeconds:hours*3600})}else edit({intervalSeconds:Number(e.target.value)})}}>{!custom && !intervals.includes(draft.intervalSeconds) && <option value={draft.intervalSeconds}>Текущий: {draft.intervalSeconds} сек.</option>}{intervals.map(value => <option key={value} value={value}>{value/60} мин.</option>)}<option value="custom">Свой</option></select>{custom && <><input type="number" min={1} max={744} step={1} aria-label="Интервал в целых часах" className={cn(input,'max-w-24')} value={customInterval?customHours:draft.intervalSeconds/3600} disabled={!!busy} onChange={e => {setCustomInterval(true);setCustomHours(e.target.value);const hours=Number(e.target.value);if(Number.isInteger(hours)&&hours>=1&&hours<=744)edit({intervalSeconds:hours*3600})}} /><span>ч</span></>}</span></label>
-      <div className="order-first flex items-center justify-center py-3 md:order-none md:col-start-2 md:row-span-2 md:row-start-1 md:self-center">
-        <button type="button" className={cn('flex size-40 flex-col items-center justify-center gap-3 rounded-full border-2 text-base font-medium transition-colors disabled:opacity-50',data.settings.enabled?'border-emerald-500/70 bg-emerald-500/10 text-emerald-400':'border-primary/70 bg-primary/15 text-blue-300')} disabled={!!busy} aria-label={data.settings.enabled?'Выключить автопереключение':'Включить автопереключение'} aria-pressed={data.settings.enabled} onClick={() => void act('save',!data.settings.enabled)}><IconPower size={42} />{busy==='save'?'Применяем…':data.settings.enabled?'Выключить':'Включить'}</button>
+    <div className="grid items-start gap-5 lg:grid-cols-[260px_minmax(0,1fr)]">
+    <aside className={cn(card, 'space-y-5')}>
+    <section className="flex flex-col gap-5">
+      <label className="w-full space-y-1.5"><span className="font-medium">Резерв</span><select className={input} value={draft.target} disabled={!!busy || active} onChange={e => edit({target:e.target.value as Settings['target']})}><option value="csqtt">CSQTT</option><option value="wdtt-plus">WDTT Plus</option></select></label>
+      <label className="w-full space-y-1.5"><span className="font-medium">Интервал</span><span className="flex items-center gap-2"><select className={input} value={custom ? 'custom' : draft.intervalSeconds} disabled={!!busy} onChange={e => {const own=e.target.value==='custom';setCustomInterval(own);if(own){const hours=draft.intervalSeconds%3600===0?draft.intervalSeconds/3600:1;setCustomHours(String(hours));edit({intervalSeconds:hours*3600})}else edit({intervalSeconds:Number(e.target.value)})}}>{!custom && !intervals.includes(draft.intervalSeconds) && <option value={draft.intervalSeconds}>Текущий: {draft.intervalSeconds} сек.</option>}{intervals.map(value => <option key={value} value={value}>{value/60} мин.</option>)}<option value="custom">Свой (часы)</option></select>{custom && <><input type="number" min={1} max={744} step={1} aria-label="Интервал в целых часах" className={cn(input,'max-w-24')} value={customInterval?customHours:draft.intervalSeconds/3600} disabled={!!busy} onChange={e => {setCustomInterval(true);setCustomHours(e.target.value);const hours=Number(e.target.value);if(Number.isInteger(hours)&&hours>=1&&hours<=744)edit({intervalSeconds:hours*3600})}} /><span>ч</span></>}</span></label>
+      <div className="order-first">
+        <button type="button" className={cn('flex min-h-18 w-full items-center gap-3 rounded-xl border px-4 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50',data.settings.enabled?'border-emerald-500/40 bg-emerald-500/10 text-emerald-400':'border-primary/50 bg-primary/15 text-foreground')} disabled={!!busy} aria-label={data.settings.enabled?'Выключить автопереключение':'Включить автопереключение'} aria-pressed={data.settings.enabled} onClick={() => void act('save',!data.settings.enabled)}>
+          <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-background/40"><IconPower size={25} stroke={1.6}/></span>
+          <span><span className="block text-base font-medium">{busy==='save'?'Применяем…':data.settings.enabled?'Выключить':'Включить'}</span><span className="block text-sm text-muted-foreground">Автопереключение</span></span>
+        </button>
       </div>
-      <Button className="w-full md:max-w-[520px] md:justify-self-center md:col-start-3 md:row-start-1" disabled={!!busy || dirty} title="Проверить WAN без изменения маршрутов" onClick={() => void act('check')}><IconRefresh size={16} className={cn(busy==='check'&&'animate-spin')} />{busy==='check'?'Проверяем…':'Проверить'}</Button>
-      <Button variant="outline" className="w-full md:max-w-[520px] md:justify-self-center md:col-start-3 md:row-start-2" aria-expanded={showDomains} aria-controls="autoswitch-domains" onClick={() => setShowDomains(value=>!value)}><IconWorld size={16} />Домены проверки</Button>
+      <div className="grid gap-2">
+        <Button disabled={!!busy || dirty} title="Проверить WAN без изменения маршрутов" onClick={() => void act('check')}><IconRefresh size={16} className={cn(busy==='check'&&'animate-spin')} />{busy==='check'?'Проверяем…':'Проверить'}</Button>
+        <Button variant="outline" aria-expanded={showDomains} aria-controls="autoswitch-domains" onClick={() => setShowDomains(value=>!value)}><IconWorld size={16} />Домены</Button>
+      </div>
     </section>
     {dirty && <div className="flex items-center gap-2"><Button disabled={!!busy} onClick={() => void act('save')}>Сохранить</Button><Button variant="ghost" disabled={!!busy} onClick={() => {setCustomInterval(false);void refresh(true)}}>Отменить</Button></div>}
+    </aside>
+    <div className="min-w-0 space-y-4">
     <section id="autoswitch-domains" hidden={!showDomains} className={card}>
             <div className="grid gap-4 sm:grid-cols-2">
               {(['foreignUrls', 'whitelistUrls'] as const).map((key) => (
@@ -224,12 +234,13 @@ export function AutoSwitchPanel() {
                   <legend className="mb-2 text-ui font-semibold">{key === 'foreignUrls' ? 'EU' : 'WHITELIST'}</legend>
                   <div className="space-y-2">
                     {draft[key].map((url, index) => (
-                      <div key={index} className="flex items-center gap-1.5">
+                      <div key={index} className="flex items-center gap-2 rounded-xl border border-border/70 bg-input-background px-3 focus-within:border-ring">
                         <input
                           aria-label={`${key === 'foreignUrls' ? 'EU' : 'WHITELIST'} ${index + 1}`}
-                          className={cn(input,'h-11 text-base')}
+                          className="h-12 min-w-0 w-full border-0 bg-transparent text-base font-normal outline-none disabled:opacity-50"
                           value={url}
                           placeholder="https://example.com/"
+                          type="url"
                           spellCheck={false}
                           autoCapitalize="none"
                           disabled={!!busy}
@@ -264,10 +275,15 @@ export function AutoSwitchPanel() {
             </div>
 
     </section>
-    <div className="grid gap-4 lg:grid-cols-2">
+    <div className="grid gap-4 xl:grid-cols-2">
       {(['foreignUrls','whitelistUrls'] as const).map((key) => <section key={key} className={card}><div className="mb-3 flex items-center justify-between"><h3 className="flex items-center gap-2 text-ui-section font-medium">{key==='foreignUrls'?<IconWorld size={17}/>:<IconShieldCheck size={17}/>}{key==='foreignUrls'?'EU':'WHITELIST'}</h3><span className="text-muted-foreground">{(key==='foreignUrls'?data.status.foreign:data.status.whitelist)?.filter(row=>row.ok).length??0} / {data.settings[key].length}</span></div><ProbeRows urls={data.settings[key]} rows={key==='foreignUrls'?data.status.foreign:data.status.whitelist}/></section>)}
     </div>
-    <section className={card}><div className="mb-3 flex items-center justify-between gap-3"><h3 className="text-ui-section font-medium">Маршруты</h3>{active&&<Button size="sm" variant="outline" disabled={!!busy} onClick={()=>void act('restore')}><IconArrowBackUp size={16}/>Вернуть маршруты</Button>}</div><table className="w-full text-left"><thead className="text-muted-foreground"><tr>{['Правило','Обычно','При БС','Выход'].map(label=><th key={label} className="pb-2 font-normal">{label}</th>)}</tr></thead><tbody>{[['RU',true],['WHITELIST',false]].map(([name,enabled])=><tr key={String(name)} className="border-border border-t"><td className="py-3 font-medium">{name}</td><td className={enabled?'text-emerald-400':'text-rose-400'}>{enabled?'Вкл.':'Выкл.'}</td><td className={enabled?'text-rose-400':'text-emerald-400'}>{enabled?'Выкл.':'Вкл.'}</td><td>direct</td></tr>)}</tbody></table></section>
+    <aside className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/60 bg-background/20 px-4 py-3">
+      <p className="flex flex-1 items-start gap-2 text-sm text-muted-foreground"><IconInfoCircle size={18} className="mt-0.5 shrink-0 text-blue-300"/><span>При БС правило <span className="text-foreground">RU</span> выключается, <span className="text-foreground">WHITELIST → direct</span> включается. После восстановления доступа возвращаются прежние маршруты.</span></p>
+      {active && <Button size="sm" variant="outline" disabled={!!busy} onClick={()=>void act('restore')}><IconArrowBackUp size={16}/>Вернуть маршруты</Button>}
+    </aside>
     <footer className="text-muted-foreground flex flex-wrap justify-between gap-2 text-xs"><span>{data.core==='xray'?'Xray':'Mihomo'} · {active?'резервный режим':'обычные маршруты'}</span><span>Последняя проверка: {time(data.status.lastChecked)}</span></footer>
+    </div>
+    </div>
   </div>
 }

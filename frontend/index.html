@@ -8,8 +8,9 @@
     <script>
       (() => {
         const theme = localStorage.getItem('theme')
-        const resolvedTheme = theme === 'light' || theme === 'dark' || theme === 'auto' ? theme : 'auto'
-        const isDark = resolvedTheme === 'dark' || (resolvedTheme === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches)
+        const resolvedTheme = ['light', 'dark', 'auto', 'midnight'].includes(theme) ? theme : 'midnight'
+        const isDark = ['dark', 'midnight'].includes(resolvedTheme) || (resolvedTheme === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches)
+        document.documentElement.dataset.palette = resolvedTheme
         document.documentElement.classList.toggle('dark', isDark)
       })()
     </script>

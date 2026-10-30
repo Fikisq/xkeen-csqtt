@@ -3,8 +3,9 @@ use serde::Serialize;
 
 const CONFIG: &str = "/opt/etc/xkeen/nfqws2-stage/resources.json";
 const AUTO_STATE: &str = "/var/run/xkeen-ui-nfqws2-auto.json";
-const SITES: [(&str, &str, &str); 3] = [
+const SITES: [(&str, &str, &str); 4] = [
     ("youtube", "YouTube", "https://www.youtube.com/generate_204"),
+    ("redirector", "YouTube Redirector · TCP", "https://redirector.googlevideo.com/generate_204"),
     ("discord", "Discord", "https://discord.com/"),
     ("instagram", "Instagram", "https://www.instagram.com/"),
 ];
@@ -31,8 +32,12 @@ fn sites_for(settings: &Config) -> Vec<Resource> {
 }
 
 fn validate(settings: &mut Config) -> Result<(),String> {
-    if settings.custom.len()>5 || settings.selected.is_empty() || settings.selected.len()>8 || !(1..=168).contains(&settings.interval_hours) {
-        return Err("Выберите 1–8 ресурсов, до 5 своих сайтов и интервал 1–168 часов".into());
+    // YouTube reachability requires the redirector too; retain all other choices.
+    if settings.selected.iter().any(|id| id == "youtube") && !settings.selected.iter().any(|id| id == "redirector") {
+        settings.selected.push("redirector".into());
+    }
+    if settings.custom.len()>5 || settings.selected.is_empty() || settings.selected.len()>9 || !(1..=168).contains(&settings.interval_hours) {
+        return Err("Выберите 1–9 ресурсов, до 5 своих сайтов и интервал 1–168 часов".into());
     }
     let mut ids: std::collections::HashSet<String> = SITES.iter().map(|site|site.0.to_owned()).collect();
     let mut urls: std::collections::HashSet<String> = SITES.iter().map(|site|site.2.to_owned()).collect();
@@ -63,6 +68,8 @@ pub fn urls() -> Vec<String> {
     let settings=config();
     sites_for(&settings).into_iter().filter(|site|settings.selected.contains(&site.id)).map(|site|site.url).collect()
 }
+pub fn supports_quic(url: &str) -> bool { url != "https://redirector.googlevideo.com/generate_204" }
+pub fn quic_count() -> u64 { urls().iter().filter(|url| supports_quic(url)).count() as u64 }
 pub fn key() -> String { strategy_key("resources","v2",&urls().join("\n")) }
 
 fn auto_state() -> Value {
@@ -181,11 +188,11 @@ fn coverage(report: &Value) -> (u64,u64) {
 }
 
 fn full_coverage(report: &Value, mode: &str) -> bool {
-    full_counts(coverage(report),required_tcp_sites(),mode)
+    full_counts(coverage(report),required_tcp_sites(),required_quic_sites(),mode)
 }
 
-fn full_counts((tcp,quic): (u64,u64), required: u64, mode: &str) -> bool {
-    required > 0 && tcp == required && (mode == "tcp" || quic == required)
+fn full_counts((tcp,quic): (u64,u64), required: u64, required_quic: u64, mode: &str) -> bool {
+    required > 0 && tcp == required && (mode == "tcp" || quic == required_quic)
 }
 
 async fn automatic_check() -> Result<String,String> {
@@ -212,25 +219,9 @@ async fn automatic_check() -> Result<String,String> {
     if !full_coverage(&candidate,&next_mode) { persist_check(&current).await?; return Ok("Стратегия с полным результатом TCP и QUIC не найдена; прежняя сохранена".into()); }
     if coverage(&candidate) <= coverage(&current) { persist_check(&current).await?; return Ok("Текущая стратегия не хуже; замена не требуется".into()); }
     if search::cancelled() { return Err("Автоподбор остановлен".into()); }
-    let old_automatic = Path::new(AUTO_SELECTION).exists();
-    apply_checked(&next_mode,&next_args,true,&candidate).await?;
-    // Complete this verification even after cancellation: a failed candidate
-    // must not remain installed merely because the user stopped the search.
-    let verified = run_active_probe("preset",&next_mode,&next_args).await;
-    match verified {
-        Ok(report) if full_coverage(&report,&next_mode) && coverage(&report) > coverage(&current) => {
-            persist_check(&report).await?;
-            search::remember(&next_mode,&next_args,&report).await?;
-            Ok("Лучшая стратегия применена и повторно проверена".into())
-        }
-        _ => {
-            apply_checked(&mode,&args,old_automatic,&current).await
-                .map_err(|error| format!("Повторная проверка не прошла; ошибка отката: {error}"))?;
-            if status_json().await["running"] != true { run_canary("start").await?; }
-            if status_json().await["running"] != true { return Err("Прежние параметры восстановлены, но nfqws2 не запустился".into()); }
-            Err("Повторная проверка не подтвердила улучшение; прежняя стратегия восстановлена".into())
-        }
-    }
+    let report = activation::apply(&next_mode, &next_args, &candidate).await?;
+    persist_check(&report).await?;
+    Ok("Лучшая стратегия применена и дважды проверена в рабочей очереди".into())
 }
 
 #[cfg(test)]
@@ -247,12 +238,15 @@ mod tests {
     }
     #[test]
     fn improvement_requires_more_coverage_without_sacrificing_tcp() {
+        assert!(full_counts((4,3),4,3,"tcp-quic"));
+        assert!(!full_counts((4,2),4,3,"tcp-quic"));
+        assert!(!full_counts((3,3),4,3,"tcp-quic"));
         let current = json!({"tcpSites":3,"http3Sites":1});
-        assert!(!full_counts((3,2),3,"tcp-quic"));
-        assert!(full_counts((3,3),3,"tcp-quic"));
-        assert!(!full_counts((2,3),3,"tcp-quic"));
-        assert!(full_counts((3,0),3,"tcp"));
-        assert!(!full_counts((0,0),0,"tcp-quic"));
+        assert!(!full_counts((3,2),3,3,"tcp-quic"));
+        assert!(full_counts((3,3),3,3,"tcp-quic"));
+        assert!(!full_counts((2,3),3,3,"tcp-quic"));
+        assert!(full_counts((3,0),3,3,"tcp"));
+        assert!(!full_counts((0,0),0,0,"tcp-quic"));
         assert!(coverage(&json!({"tcpSites":2,"http3Sites":3})) < coverage(&current));
         assert_eq!(coverage(&current),coverage(&json!({"tcpSites":3,"http3Sites":1})));
     }

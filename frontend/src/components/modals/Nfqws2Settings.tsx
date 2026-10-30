@@ -14,6 +14,7 @@ import { useAppContext } from '@/lib/store'
 interface Settings {
   strategyName: string
   requiredTcpSites: number
+  requiredQuicSites?: number
   resources: ResourceConfiguration
   mode: 'tcp' | 'tcp-quic'
   source: 'preset' | 'custom'
@@ -27,7 +28,7 @@ interface Settings {
 }
 
 interface SavedStrategy { description?: string; siteCount?: number; results?: ProbeResult[]; id: string; name?: string; games?: boolean; mode: 'tcp' | 'tcp-quic'; args: string; checkedAt: string; tcpSites: number; http3Sites: number }
-interface SearchStatus { stopping?: boolean; automatic?: boolean; success?: boolean; best?: {tcpSites: number; http3Sites: number}; historyLimit?: number; id?: string; startedAt?: string; finishedAt?: string; mode?: 'tcp' | 'tcp-quic'; games?: boolean; current?: { name: string; mode: string; args: string }; candidates?: CheckResult['candidates']; running: boolean; phase?: string; completed?: number; total?: number; result?: CheckResult; error?: string; library?: SavedStrategy[]; gamesArgs?: string; listStrategyCount?: number }
+interface SearchStatus { autoApply?: boolean; applied?: boolean; budgetSeconds?: number; candidateCount?: number; stopping?: boolean; automatic?: boolean; success?: boolean; best?: {tcpSites: number; http3Sites: number}; historyLimit?: number; id?: string; startedAt?: string; finishedAt?: string; mode?: 'tcp' | 'tcp-quic'; games?: boolean; current?: { name: string; mode: string; args: string }; candidates?: CheckResult['candidates']; running: boolean; phase?: string; completed?: number; total?: number; result?: CheckResult; error?: string; library?: SavedStrategy[]; gamesArgs?: string; listStrategyCount?: number }
 
 interface CheckResult {
   success: boolean
@@ -156,11 +157,16 @@ export function Nfqws2Settings({ onBack, onRefresh }: { onBack: () => void; onRe
           setGames(!!job.games)
         } else if (key && appliedJob.current !== key) {
           appliedJob.current = key
-          if (job.automatic) {
+          if (job.automatic || job.autoApply) {
             const current = await apiCall<Settings>('GET','nfqws2/settings')
-            if (active && epoch === pollEpoch.current) { setSettings(current); setReport(null); onRefresh() }
+            if (active && epoch === pollEpoch.current) {
+              setSettings(current); setCustomArgs(current.customArgs); setSource(current.source); setMode(current.mode);
+              setGames(current.customArgs.includes('--filter-udp=1024-65535'));
+              setReport(null); onRefresh();
+              if (job.error) setError(job.error);
+            }
           }
-          if (job.success !== false && job.result && (job.result.tcpSites || 0) >= (job.result.siteCount || 3) && Date.parse(job.result.checkedAt || '') >= activeCheckedAt.current) {
+          if (!job.autoApply && job.success !== false && job.result && (job.result.tcpSites || 0) >= (job.result.siteCount || 3) && Date.parse(job.result.checkedAt || '') >= activeCheckedAt.current) {
             setReport(job.result)
             setCustomArgs(job.result.args || '')
             setGames(!!job.result.args?.includes('--filter-udp=1024-65535'))
@@ -232,7 +238,7 @@ export function Nfqws2Settings({ onBack, onRefresh }: { onBack: () => void; onRe
       activeCheckedAt.current = Date.parse(result.check?.checkedAt || '') || Date.now()
       setReport(result.check ?? null)
       onRefresh()
-      showToast(`Стратегия сохранена: TCP ${result.check?.tcpSites ?? '—'}/${result.check?.siteCount || settings?.requiredTcpSites || 3}, HTTP/3 ${result.check?.http3Sites ?? '—'}/${result.check?.siteCount || settings?.requiredTcpSites || 3}`)
+      showToast(`Стратегия сохранена: TCP ${result.check?.tcpSites ?? '—'}/${result.check?.siteCount || settings?.requiredTcpSites || 3}, HTTP/3 ${result.check?.http3Sites ?? '—'}/${settings?.requiredQuicSites ?? result.check?.siteCount ?? 3}`)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Ошибка nfqws2')
     } finally {
@@ -269,10 +275,10 @@ export function Nfqws2Settings({ onBack, onRefresh }: { onBack: () => void; onRe
     http3Sites: measured.results?.filter(row => selectedUrls.includes(row.url) && row.protocol === 'h3' && row.ok).length,
   } : null
   const total = settings?.requiredTcpSites || 3
-  const checkCount = (label: string, passed?: number, checked = true) => renderCount(label, passed, checked, total)
+  const checkCount = (label: string, passed?: number, checked = true) => renderCount(label, passed, checked, label === 'QUIC' ? (settings?.requiredQuicSites ?? total) : total)
 
   const history = searchJob?.candidates || displayReport?.candidates || []
-  const library = (searchJob?.library || settings?.library || []).filter(item => item.tcpSites >= total && (item.mode === 'tcp' || item.http3Sites >= 1))
+  const library = (searchJob?.library || settings?.library || []).filter(item => item.tcpSites >= total && (item.mode === 'tcp' || item.http3Sites >= (settings?.requiredQuicSites ?? total)))
 
   const selectedName = draftMatchesActive ? settings?.strategyName : library.find(item => canonicalArgs(item.args) === canonicalArgs(draftArgs))?.name || 'Ручные параметры'
   const searchMeasurement = !searching && searchJob?.result ? searchJob.result : searchJob?.best
@@ -340,7 +346,7 @@ export function Nfqws2Settings({ onBack, onRefresh }: { onBack: () => void; onRe
           <NfqwsSessionCheck /><SettingInfo label="Подбор и проверка">Подбор выполняется в фоне по включённым спискам; обновление страницы его не останавливает. Быстрый проход — до 3 секунд, подтверждение — до 6. Успех: TCP всех выбранных сайтов, для TCP + QUIC также нужен ответ HTTP/3. Выбор результата заполняет черновик.</SettingInfo>
           {searching && <Button variant="outline" disabled={searchJob?.stopping} onClick={() => void cancelSearch()}>{searchJob?.stopping ? 'Остановка…' : 'Остановить'}</Button>}
         </div>
-        {searching && <div role="status" className="rounded-lg border border-primary/30 bg-primary/10 p-3 text-sm"><p className="font-medium">{searchJob?.phase || 'Подготовка'}</p><p className="text-muted-foreground mt-1 text-xs">Завершено проверок: {searchJob?.completed || 0}{searchJob?.total ? ` · до ${searchJob.total} вариантов` : ''}. Можно закрыть окно или обновить страницу.</p></div>}
+        {searching && <div role="status" className="rounded-lg border border-primary/30 bg-primary/10 p-3 text-sm"><p className="font-medium">{searchJob?.phase || 'Подготовка'}</p><p className="text-muted-foreground mt-1 text-xs">Завершено проверок: {searchJob?.completed || 0}{searchJob?.total ? ` · до ${searchJob.total} вариантов` : ''}. {searchJob?.budgetSeconds ? `Запас времени: до ${Math.ceil(searchJob.budgetSeconds / 60)} мин. ` : ''}Можно закрыть окно или обновить страницу.</p></div>}
         {searchMeasurement && <p className="flex gap-3 text-xs">{searching ? 'Лучший результат текущего подбора' : searchJob?.result ? 'Итог подбора' : 'Лучший замер последнего подбора'}{searchJob?.finishedAt || searchJob?.startedAt ? ` · ${new Date(searchJob?.finishedAt || searchJob?.startedAt!).toLocaleString('ru-RU')}` : ''}: {checkCount('TCP', searchMeasurement.tcpSites)}{checkCount('QUIC', searchMeasurement.http3Sites)}<SettingInfo label="Результат подбора">Во время подбора показан лучший замер, после завершения — подтверждённый итог. Счётчики сверху и таблица ресурсов относятся к выбранному варианту. В «Ядрах» показана активная стратегия; выбор применяется после сохранения.</SettingInfo></p>}
 
 
@@ -394,7 +400,7 @@ export function Nfqws2Settings({ onBack, onRefresh }: { onBack: () => void; onRe
             {!history.length && <p className="text-muted-foreground rounded-xl border border-dashed p-6 text-center">После запуска подбора здесь появятся результаты каждой попытки.</p>}
             {history.map((item, index) => <div key={index} className="rounded-xl border border-border/70 bg-card p-3">
               <div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0 flex-1"><p className="break-words font-medium"><span className="text-muted-foreground mr-2 tabular-nums">{Math.max(0, (searchJob?.completed || history.length) - history.length) + index + 1}.</span>{item.name || 'Стратегия'}</p><div className="mt-2 flex flex-wrap gap-3 text-xs">{item.error ? <span className="text-destructive break-words">{item.error}</span> : <>{checkCount('TCP', item.tcpSites)}{checkCount('QUIC', item.http3Sites, item.mode === 'tcp-quic')}</>}</div>{failedTcpSites(item.results)}</div>
-                {item.args && !item.error && (item.tcpSites || 0) >= total && (item.mode === 'tcp' || (item.http3Sites || 0) >= 1) && <Button size="sm" disabled={searching || checking || saving} onClick={() => selectStrategy(item.args!, item.mode)}>Выбрать</Button>}
+                {item.args && !item.error && (item.tcpSites || 0) >= total && (item.mode === 'tcp' || (item.http3Sites || 0) >= (settings?.requiredQuicSites ?? total)) && <Button size="sm" disabled={searching || checking || saving} onClick={() => selectStrategy(item.args!, item.mode)}>Выбрать</Button>}
               </div>
               <details className="text-muted-foreground mt-3 text-xs"><summary className="cursor-pointer">Результаты и параметры</summary>{item.results?.map(row => <div key={`${row.url}:${row.protocol}`} className="mt-2 flex flex-wrap justify-between gap-1"><span>{siteName(row.url)} · {row.protocol === 'h3' ? 'QUIC' : 'TCP'}</span>{probeStatus(row)}</div>)}{item.args && <pre className="mt-3 whitespace-pre-wrap break-all font-mono">{item.args}</pre>}</details>
             </div>)}

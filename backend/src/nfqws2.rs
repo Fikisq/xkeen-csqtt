@@ -15,6 +15,9 @@ mod assets;
 #[path="nfqws2_resources.rs"]
 pub(crate) mod resources;
 
+#[path="nfqws2_apply.rs"]
+mod activation;
+
 const CANARY: &str = "/opt/etc/xkeen/nfqws2-stage/canary.sh";
 const ENGINE: &str = "/opt/etc/xkeen/nfqws2-stage/engine";
 const ROOT: &str = "/opt/etc/xkeen/nfqws2-stage";
@@ -42,6 +45,7 @@ struct Preview {
     args: String,
 }
 fn required_tcp_sites() -> u64 { resources::urls().len() as u64 }
+fn required_quic_sites() -> u64 { resources::quic_count() }
 
 // Recount stored evidence by URL so a removed target cannot inflate the new counters.
 fn normalise_report(report: &mut Value) {
@@ -53,9 +57,10 @@ fn normalise_report(report: &mut Value) {
     let tcp = count("tcp"); let quic = count("h3");
     report["results"] = json!(rows);
     report["tcpSites"] = json!(tcp); report["http3Sites"] = json!(quic);
+    report["requiredQuicSites"] = json!(required_quic_sites());
     report["siteCount"] = json!(required_tcp_sites()); report["requiredTcpSites"] = json!(required_tcp_sites());
-    report["tcpWorking"] = json!(tcp as u64 == required_tcp_sites()); report["quicWorking"] = json!(quic > 0);
-    report["verifiedTransport"] = json!(if tcp as u64 == required_tcp_sites() && quic > 0 { "tcp-quic" } else if tcp as u64 == required_tcp_sites() { "tcp" } else { "none" });
+    report["tcpWorking"] = json!(tcp as u64 == required_tcp_sites()); report["quicWorking"] = json!(quic as u64 == required_quic_sites());
+    report["verifiedTransport"] = json!(if tcp as u64 == required_tcp_sites() && quic as u64 == required_quic_sites() { "tcp-quic" } else if tcp as u64 == required_tcp_sites() { "tcp" } else { "none" });
 }
 const YOUTUBE: &str = "https://www.youtube.com/generate_204";
 const TCP_LUA: [&str; 2] = [
@@ -121,7 +126,7 @@ fn matching_check() -> Option<Value> {
     if value.get("strategyKey").and_then(Value::as_str) != Some(key.as_str()) { return None; }
     normalise_report(&mut value);
     let tcp_ok = value["tcpSites"].as_u64().unwrap_or(0) >= required_tcp_sites();
-    let quic_ok = value["http3Sites"].as_u64().unwrap_or(0) >= 1;
+    let quic_ok = value["http3Sites"].as_u64().unwrap_or(0) == required_quic_sites();
     value["tcpWorking"] = json!(tcp_ok);
     value["verifiedTransport"] = json!(if tcp_ok && quic_ok { "tcp-quic" } else if tcp_ok { "tcp" } else { "none" });
     value["requiredTcpSites"] = json!(required_tcp_sites());
@@ -154,6 +159,7 @@ fn settings_json() -> Value {
         "lastCheck": matching_check(),
         "library": search::successful(),
         "requiredTcpSites": required_tcp_sites(),
+        "requiredQuicSites": required_quic_sites(),
         "resources": resources::configuration(),
         "globalReady": global_ready,
         "scope": if global_ready {
@@ -196,8 +202,18 @@ pub async fn sync_for_config(config: &Value) -> Result<(), String> {
 
 pub fn start_reconciler() {
     if let Err(error) = catalog::install_pack() { crate::logger::log("ERROR",format!("Список nfqws2: {error}")); }
-    resources::start_scheduler();
     tokio::spawn(async {
+        loop {
+            let guard = SETTINGS_LOCK.get_or_init(|| Mutex::new(())).lock().await;
+            let recovered = activation::recover().await;
+            drop(guard);
+            match recovered {
+                Ok(()) => break,
+                Err(error) => crate::logger::log("ERROR", format!("Восстановление nfqws2: {error}")),
+            }
+            tokio::time::sleep(Duration::from_secs(15)).await;
+        }
+        resources::start_scheduler();
         let mut interval = tokio::time::interval(Duration::from_secs(15));
         loop {
             interval.tick().await;
@@ -293,14 +309,14 @@ async fn probe_ready() -> Result<(), String> {
     assets::install_probe_script().await?;
     let output = tokio::time::timeout(Duration::from_secs(3), Command::new(PROBE).arg("-version").kill_on_drop(true).output()).await
         .map_err(|_| "Утилита проверки nfqws2 не ответила")?.map_err(|e| e.to_string())?;
-    if !output.status.success() || String::from_utf8_lossy(&output.stdout).trim() != "xkeen-nfqws-probe 4" {
+    if !output.status.success() || String::from_utf8_lossy(&output.stdout).trim() != "xkeen-nfqws-probe 5" {
         return Err("Обновите утилиту проверки nfqws2: нужна версия с отдельной TCP-предпроверкой".into());
     }
     Ok(())
 }
 
 fn validate_probe_results(results: &[Value], mode: &str) -> Result<(), String> {
-    let expected = resources::urls().len() * if mode == "tcp-quic" { 2 } else { 1 };
+    let expected = (required_tcp_sites() + if mode == "tcp-quic" { required_quic_sites() } else { 0 }) as usize;
     if results.len() != expected { return Err("Проверка не вернула результаты всех сайтов".into()); }
     let mut seen = std::collections::HashSet::new();
     let mut wan: Option<&str> = None;
@@ -308,7 +324,7 @@ fn validate_probe_results(results: &[Value], mode: &str) -> Result<(), String> {
         let protocol = result["protocol"].as_str().unwrap_or_default();
         let url = result["url"].as_str().unwrap_or_default();
         let device = result["interface"].as_str().unwrap_or_default();
-        if !resources::urls().iter().any(|site| site == url) || !(protocol == "tcp" || (mode == "tcp-quic" && protocol == "h3"))
+        if !resources::urls().iter().any(|site| site == url) || !(protocol == "tcp" || (mode == "tcp-quic" && protocol == "h3" && resources::supports_quic(url)))
             || result["ok"].as_bool().is_none() || !seen.insert((protocol, url)) {
             return Err("Проверка вернула повторный или неизвестный результат сайта".into());
         }
@@ -327,7 +343,7 @@ async fn run_probe_timeout_inner(source: &str, mode: &str, custom: &str, seconds
         return Err("Проверка TCP/HTTP3 ещё не установлена".into());
     }
     probe_ready().await?;
-    if custom.contains("fs_quic_google") || custom.contains("fs_tls_max") { assets::install_assets().await?; }
+    if custom.contains("fs_quic_google") || custom.contains("fs_tls_max") || custom.contains("_104") { assets::install_assets().await?; }
     tokio::fs::write(PROBE_CANDIDATE, custom).await.map_err(|e| e.to_string())?;
     tokio::fs::set_permissions(PROBE_CANDIDATE, std::fs::Permissions::from_mode(0o600)).await.map_err(|e| e.to_string())?;
     let script_source = if custom.trim().is_empty() { "preset" } else { "custom" };
@@ -394,7 +410,7 @@ fn probe_report(source: &str, mode: &str, custom: &str, results: Vec<Value>) -> 
     let tcp_sites = results.iter().filter(|item| item["protocol"] == "tcp" && item["ok"] == true).count();
     let http3_sites = results.iter().filter(|item| item["protocol"] == "h3" && item["ok"] == true).count();
     let tcp_working = tcp_sites as u64 >= required_tcp_sites();
-    let quic_working = http3_sites > 0;
+    let quic_working = http3_sites as u64 == required_quic_sites();
     Ok(json!({
         "success": true,
         "source": source,
@@ -403,6 +419,7 @@ fn probe_report(source: &str, mode: &str, custom: &str, results: Vec<Value>) -> 
         "checkedAt": chrono::Utc::now().to_rfc3339(),
         "tcpWorking": tcp_working,
         "requiredTcpSites": required_tcp_sites(),
+        "requiredQuicSites": required_quic_sites(),
         "quicWorking": quic_working,
         "tcpSites": tcp_sites,
         "http3Sites": http3_sites,
@@ -418,7 +435,7 @@ fn probe_report(source: &str, mode: &str, custom: &str, results: Vec<Value>) -> 
 fn healthy_report(report: &Value, mode: &str) -> bool {
     let tcp_sites = report["tcpSites"].as_u64().unwrap_or(0);
     let http3_sites = report["http3Sites"].as_u64().unwrap_or(0);
-    tcp_sites >= required_tcp_sites() && (mode == "tcp" || http3_sites >= 1)
+    tcp_sites >= required_tcp_sites() && (mode == "tcp" || http3_sites == required_quic_sites())
 }
 
 async fn persist_check(report: &Value) -> Result<(), String> {
