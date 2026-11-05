@@ -91,6 +91,8 @@ pub(crate) fn mapped_routing(config: &Value, aliases: &HashMap<String, String>) 
             }
         }
     }
+    let removed: HashSet<&str> = config["outbounds"].as_array().into_iter().flatten()
+        .filter(|node| node[super::nodes::REMOVED] == true).filter_map(|node| node["tag"].as_str()).collect();
     let tags: Vec<&str> = config["outbounds"].as_array().into_iter().flatten()
         .filter_map(|node| node["tag"].as_str()).collect();
     if let Some(balancers) = routing.get_mut("balancers").and_then(Value::as_array_mut) {
@@ -101,7 +103,7 @@ pub(crate) fn mapped_routing(config: &Value, aliases: &HashMap<String, String>) 
                     let prefix = selector.as_str().ok_or("Некорректный selector балансировщика")?;
                     // Expand prefixes into the current generation only; retired
                     // handlers must never re-enter a balancer's candidate set.
-                    for tag in tags.iter().filter(|tag| tag.starts_with(prefix)) {
+                    for tag in tags.iter().filter(|tag| tag.starts_with(prefix) && (!removed.contains(**tag) || **tag == prefix)) {
                         expanded.push(json!(aliases.get(*tag).map(String::as_str).unwrap_or(tag)));
                     }
                 }
@@ -175,6 +177,7 @@ pub(crate) async fn prepare(old_config: &Value, new_config: &Value) -> Result<Up
             let mut addition = node.clone();
             addition["tag"] = json!(alias);
             addition.as_object_mut().unwrap().remove("xkeenDisplayName");
+            addition.as_object_mut().unwrap().remove(super::nodes::REMOVED);
             additions.push(addition);
             next.aliases.insert(tag.into(), alias);
         }
@@ -190,7 +193,7 @@ pub(crate) async fn prepare(old_config: &Value, new_config: &Value) -> Result<Up
     // Refuse it rather than silently keeping a stale dialer.
     for node in nodes {
         let mut settings = node.clone();
-        if let Some(object) = settings.as_object_mut() { object.remove("tag"); object.remove("xkeenDisplayName"); }
+        if let Some(object) = settings.as_object_mut() { object.remove("tag"); object.remove("xkeenDisplayName"); object.remove(super::nodes::REMOVED); }
             let text = serde_json::to_string(&settings).map_err(|_| "Некорректный узел")?;
             if next.aliases.keys().any(|tag| text.contains(&format!("\"{tag}\""))) {
                 return Err("Цепочка outbounds требует отдельного применения; автоматический перезапуск запрещён".into());
@@ -253,6 +256,16 @@ mod tests {
         let route = mapped_routing(&config, &map).unwrap();
         assert_eq!(route["balancers"][0]["selector"], json!(["sub-01-xk-live-new", "sub-02"]));
         assert_eq!(route["balancers"][0]["fallbackTag"], "sub-01-xk-live-new");
+    }
+
+    #[test]
+    fn archived_nodes_are_excluded_from_automatic_prefix_selection() {
+        let mut config = fixture();
+        config["outbounds"][1][super::super::nodes::REMOVED] = json!(true);
+        let route = mapped_routing(&config, &HashMap::new()).unwrap();
+        assert_eq!(route["balancers"][0]["selector"], json!(["sub-02"]));
+        // An explicit fallback remains unchanged until the owner replaces it.
+        assert_eq!(route["balancers"][0]["fallbackTag"], "sub-01");
     }
 
     #[test]

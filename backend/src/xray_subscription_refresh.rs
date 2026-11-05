@@ -7,6 +7,8 @@ use crate::{configs, logger::log, subscription::{self, SubscriptionRequest}, typ
 
 #[path = "xray_subscription_live.rs"]
 pub(crate) mod live;
+#[path = "xray_subscription_nodes.rs"]
+pub(crate) mod nodes;
 
 const CONFIG: &str = "/opt/etc/xray/configs/00_config.json";
 const BACKUP: &str = "/opt/etc/xkeen/xray-subscription-before-auto.json";
@@ -167,13 +169,9 @@ async fn refresh(state: &AppState, apply: bool, diagnostics: &mut Vec<String>) -
             let tag = format!("{prefix}{:02}", index + 1);
             outbound(uri, &tag)
         }).collect::<Result<_, _>>()?;
-        let belongs = |tag: &str| if entry.id == "legacy" {
-            tag.strip_prefix("sub-").is_some_and(|suffix| suffix.chars().all(|ch| ch.is_ascii_digit()))
-        } else { tag.starts_with(&prefix) };
-        let old: Vec<_> = outbounds.iter().filter(|node| node["tag"].as_str().is_some_and(belongs)).collect();
-        if old.is_empty() { return Err("Сохранённые узлы подписки не найдены; требуется ручное обновление".into()); }
-        outbounds.retain(|node| !node["tag"].as_str().is_some_and(belongs));
-        outbounds.splice(0..0, generated);
+        let mut current = config.clone();
+        current["outbounds"] = json!(outbounds);
+        outbounds = nodes::merge(&current, &entry.id, generated)?;
     }
     if outbounds.iter().filter(|node| node["tag"].as_str().is_some_and(|tag| tag.starts_with("sub-"))).count() > 64 {
         return Err("Превышен лимит 64 узла Xray".into());
@@ -226,6 +224,13 @@ async fn refresh(state: &AppState, apply: bool, diagnostics: &mut Vec<String>) -
         }
     }
     Ok(true)
+}
+
+pub async fn refresh_now(State(state): State<AppState>) -> Json<Value> {
+    match refresh(&state, true, &mut Vec::new()).await {
+        Ok(changed) => Json(json!({"success": true, "changed": changed})),
+        Err(error) => Json(json!({"success": false, "error": error})),
+    }
 }
 
 pub async fn dry_run(State(state): State<AppState>) -> Json<Value> {

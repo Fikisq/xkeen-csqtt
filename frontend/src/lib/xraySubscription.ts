@@ -1,5 +1,6 @@
+import { mergeSubscriptionNodes } from './xraySubscriptionNodes'
 import defaultRoutes from '../../../backend/src/routing-template.json'
-type XrayOutbound = { tag: string; protocol: string; [key: string]: unknown }
+type XrayOutbound = import('./xraySubscriptionNodes').SubscriptionNode
 type XrayConfig = {
   inbounds?: unknown[]
   outbounds?: XrayOutbound[]
@@ -21,24 +22,14 @@ function belongsToSubscription(tag: string, id: string): boolean {
 export function countXraySubscriptionNodes(content: string, id: string): number {
   try {
     const config = JSON.parse(content) as XrayConfig
-    return (config.outbounds ?? []).filter((outbound) => belongsToSubscription(outbound.tag ?? '', id)).length
+    return (config.outbounds ?? []).filter((outbound) => belongsToSubscription(outbound.tag ?? '', id) && !outbound.xkeenSubscriptionRemoved).length
   } catch { return 0 }
-}
-
-function repairOutboundReferences(config: XrayConfig, removed: Set<string>, preferred: string): void {
-  if (!Array.isArray(config.routing?.rules)) return
-  for (const rule of config.routing.rules as Array<{ outboundTag?: string }>) {
-    if (rule.outboundTag && removed.has(rule.outboundTag)) rule.outboundTag = preferred
-  }
 }
 
 export function removeXraySubscription(content: string, id: string): string {
   const config = JSON.parse(content) as XrayConfig
   if (!Array.isArray(config.outbounds)) throw new Error('В текущем JSON отсутствует массив outbounds')
-  const removed = new Set(config.outbounds.filter((outbound) => belongsToSubscription(outbound.tag ?? '', id)).map((outbound) => outbound.tag))
-  config.outbounds = config.outbounds.filter((outbound) => !removed.has(outbound.tag))
-  const next = config.outbounds.find((outbound) => outbound.tag?.startsWith(MANAGED_PREFIX))?.tag ?? 'direct'
-  repairOutboundReferences(config, removed, next)
+  config.outbounds = mergeSubscriptionNodes(config, id, [])
   return JSON.stringify(config, null, 2)
 }
 
@@ -133,16 +124,16 @@ export function xrayConfigFromSubscription(content: string, existingContent = ''
     const removed = new Set(config.outbounds.filter((outbound) => belongsToSubscription(outbound.tag ?? '', id)).map((outbound) => outbound.tag))
     const retained = config.outbounds.filter((outbound) => !removed.has(outbound.tag))
     if (outbounds.length + retained.filter((outbound) => outbound.tag?.startsWith(MANAGED_PREFIX)).length > MAX_NODES) throw new Error(`Всего можно хранить не более ${MAX_NODES} узлов`)
-    config.outbounds = [...outbounds, ...retained]
+    config.outbounds = mergeSubscriptionNodes(config, id, outbounds)
     const currentTags = new Set(config.outbounds.map((outbound) => outbound.tag))
-    const replacement = outbounds[0]?.tag ?? config.outbounds.find((outbound) => outbound.tag?.startsWith(MANAGED_PREFIX))?.tag ?? 'direct'
+    const replacement = config.outbounds.find(outbound => belongsToSubscription(outbound.tag, id) && !outbound.xkeenSubscriptionRemoved)?.tag ?? 'direct'
     if (Array.isArray(config.routing?.rules)) {
       for (const rule of config.routing.rules as Array<{ outboundTag?: string; ruleTag?: string }>) {
         if ((rule.ruleTag?.endsWith('|selector') || retained.every((outbound) => ['freedom', 'blackhole'].includes(outbound.protocol)))
           && rule.outboundTag === 'block' && ['VPN', 'Youtube', 'Discord', 'Games', 'AI', 'Github'].includes((rule.ruleTag ?? '').replace(/\|selector$/, ''))) {
-          rule.outboundTag = outbounds[0].tag
+          rule.outboundTag = replacement
         }
-        if (rule.outboundTag?.startsWith(MANAGED_PREFIX) && !currentTags.has(rule.outboundTag)) rule.outboundTag = replacement
+        if (rule.outboundTag?.startsWith(MANAGED_PREFIX) && !currentTags.has(rule.outboundTag)) throw new Error('В правиле указан неизвестный узел подписки')
       }
     }
   } else {

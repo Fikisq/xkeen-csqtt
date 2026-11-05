@@ -528,6 +528,7 @@ async fn main() {
         .route("/api/autoswitch/restore", post(autoswitch::restore))
         .route("/api/subscription/preview", post(subscription::preview_subscription))
         .route("/api/xray/subscription-refresh-check", get(xray_subscription_refresh::dry_run))
+        .route("/api/xray/subscription-refresh", post(xray_subscription_refresh::refresh_now))
     .route("/api/csqtt/status", get(csqtt::status))
     .route("/api/csqtt/turn-ping", post(csqtt::turn_ping))
     .route("/api/csqtt/captcha", post(csqtt::captcha_reply))

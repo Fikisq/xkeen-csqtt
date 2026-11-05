@@ -220,7 +220,7 @@ pub async fn apply_routes(State(state): State<AppState>, Json(request): Json<App
         return Json(json!({ "success": false, "code": "CONFIG_CHANGED",
             "error": "Конфигурация уже изменилась", "current_content": current }));
     }
-    let Ok(new_config) = serde_json::from_str::<Value>(&request.content) else {
+    let Ok(mut new_config) = serde_json::from_str::<Value>(&request.content) else {
         return Json(json!({ "success": false, "error": "Новый JSON повреждён" }));
     };
     if !routing_api_enabled(&old_config) || !routing_api_enabled(&new_config) {
@@ -233,7 +233,12 @@ pub async fn apply_routes(State(state): State<AppState>, Json(request): Json<App
     if old_without_routes != new_without_routes {
         return Json(json!({ "success": false, "error": "Без перезапуска можно менять только маршрутизацию" }));
     }
-    let files = xray_files_with_replacement(CONFIG_FILE, &request.content).await;
+    // Only the server may collect an archived handler after its last explicit
+    // reference is replaced. The client still may edit routing only.
+    let persisted = if crate::xray_subscription_refresh::nodes::prune_unused(&mut new_config) {
+        serde_json::to_string_pretty(&new_config).unwrap()
+    } else { request.content.clone() };
+    let files = xray_files_with_replacement(CONFIG_FILE, &persisted).await;
     if files.iter().any(|item| item.file != CONFIG_FILE && serde_json::from_str::<Value>(&item.content).ok()
         .and_then(|value| value.get("routing").cloned()).is_some()) {
         return Json(json!({ "success": false, "error": "Маршрутизация разделена между файлами; требуется обычное применение" }));
@@ -290,7 +295,7 @@ pub async fn apply_routes(State(state): State<AppState>, Json(request): Json<App
     let bypass_ms = bypass_started.elapsed().as_millis();
     let temporary = format!("{CONFIG_FILE}.{}.tmp", uuid::Uuid::new_v4());
     let write_result = async {
-        tokio::fs::write(&temporary, &request.content).await.map_err(|e| e.to_string())?;
+        tokio::fs::write(&temporary, &persisted).await.map_err(|e| e.to_string())?;
         let permissions = tokio::fs::metadata(CONFIG_FILE).await.map_err(|e| e.to_string())?.permissions();
         tokio::fs::set_permissions(&temporary, permissions).await.map_err(|e| e.to_string())?;
         tokio::fs::rename(&temporary, CONFIG_FILE).await.map_err(|e| e.to_string())
@@ -313,7 +318,7 @@ pub async fn apply_routes(State(state): State<AppState>, Json(request): Json<App
         let note = "Новый сервер уже выбран для новых соединений клиентов. Открытое TCP-соединение нельзя перенести между серверами: оно завершится на прежнем выходе. Перезагрузка роутера, компьютера или Wi-Fi не требуется";
         warning = Some(warning.map_or_else(|| note.to_string(), |message| format!("{message}. {note}")));
     }
-    Json(json!({ "success": true, "warning": warning, "content": request.content,
+    Json(json!({ "success": true, "warning": warning, "content": persisted,
         "elapsedMs": started.elapsed().as_millis(), "routingDetails": crate::xray_api::last_routing_timings(), "timings": {
             "routingMs": routing_ms, "bypassMs": bypass_ms,
             "connectionsMs": cleanup_started.elapsed().as_millis() } }))

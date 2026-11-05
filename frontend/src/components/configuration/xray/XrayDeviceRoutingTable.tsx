@@ -78,10 +78,11 @@ type Props = {
   selectedRuleIds?: string[]
   onSelectionChange?: (ids: string[]) => void
   onApplyOutbound?: (tag: string) => Promise<boolean>
+  onReplaceOutbound?: (id: string, from: string, to: string, all: boolean) => Promise<boolean>
   bulkApplying?: boolean
 }
 
-export function XrayDeviceRoutingTable({ deviceIp, content, onChange, onError, utilities, onImportFile, onExportRules, selectedRuleIds, onSelectionChange, onApplyOutbound, bulkApplying = false }: Props) {
+export function XrayDeviceRoutingTable({ deviceIp, content, onChange, onError, utilities, onImportFile, onExportRules, selectedRuleIds, onSelectionChange, onApplyOutbound, onReplaceOutbound, bulkApplying = false }: Props) {
   const DEVICE_IP = deviceIp
   const PREFIX = prefix(deviceIp)
   const FALLBACK = fallback(deviceIp)
@@ -89,8 +90,8 @@ export function XrayDeviceRoutingTable({ deviceIp, content, onChange, onError, u
   const parsed = useMemo(() => parseJsonc(content), [content])
   const rules: XrayRule[] = Array.isArray(parsed?.routing?.rules) ? parsed.routing.rules : []
   const own = groupRuRows(rules.map((rule, index) => ({ rule, index })).filter(({ rule }) => isOwn(rule, DEVICE_IP)))
-  const outbounds: Array<{ tag: string; protocol: string; label: string }> = Array.isArray(parsed?.outbounds)
-    ? parsed.outbounds.filter((out: any) => typeof out?.tag === 'string').map((out: any) => ({ tag: out.tag, protocol: out.protocol ?? '', label: out.tag === 'direct' ? 'direct' : out.tag === 'block' ? 'blocked' : outboundTitle(out) })) : []
+  const outbounds: Array<{ tag: string; protocol: string; label: string; removed?: boolean }> = Array.isArray(parsed?.outbounds)
+    ? parsed.outbounds.filter((out: any) => typeof out?.tag === 'string').map((out: any) => ({ tag: out.tag, protocol: out.protocol ?? '', removed: out.xkeenSubscriptionRemoved === true, label: out.tag === 'direct' ? 'direct' : out.tag === 'block' ? 'blocked' : outboundTitle(out) })) : []
   const balancers: string[] = Array.isArray(parsed?.routing?.balancers)
     ? parsed.routing.balancers.map((item: any) => item?.tag).filter((tag: unknown): tag is string => typeof tag === 'string') : []
   const destinations = [...outbounds, ...balancers.filter(tag => tag !== 'auto-vless').map(tag => ({ tag: `@balancer:${tag}`, protocol: 'balancer', label: `Автовыбор: ${tag}` })), { tag: '@bypass', protocol: 'freedom', label: '🔓 Полный обход без VPN' }]
@@ -170,7 +171,7 @@ export function XrayDeviceRoutingTable({ deviceIp, content, onChange, onError, u
       latencies={latencies} pingPending={pingPending} onPing={tag => void ping(tag)}
       toolbarAction={<><Button size="sm" disabled={bulkApplying} variant={fullBypass ? 'default' : 'outline'} aria-pressed={fullBypass} onClick={toggleFullBypass}>🔓 Полный обход без VPN: {fullBypass ? 'включён' : 'выключен'}</Button>{utilities}</>}
       onImportFile={onImportFile} onExportRules={onExportRules}
-      outbounds={destinations} inbounds={[]}
+      outbounds={destinations} inbounds={[]} onReplaceOutbound={onReplaceOutbound}
       onAddRule={row => edit('', row, true)}
       onEditRule={(id, row) => edit(id, row, false)}
       onDeleteSelected={async ids => {

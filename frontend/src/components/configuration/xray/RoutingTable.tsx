@@ -28,7 +28,7 @@ export interface RoutingRule {
 
 interface RoutingTableProps {
   rules: RoutingRule[]
-  outbounds: Array<{ tag: string; protocol: string; label?: string }>
+  outbounds: Array<{ tag: string; protocol: string; label?: string; removed?: boolean }>
   inbounds: Array<{ tag: string }>
   onAddRule: (rule: RoutingRule) => void | Promise<boolean>
   onEditRule: (id: string, rule: RoutingRule) => void | Promise<boolean>
@@ -51,6 +51,7 @@ interface RoutingTableProps {
   selectedRuleIds?: string[]
   onSelectionChange?: (ids: string[]) => void
   onApplyOutbound?: (tag: string) => Promise<boolean>
+  onReplaceOutbound?: (id: string, from: string, to: string, all: boolean) => Promise<boolean>
   renderResources?: (rule: RoutingRule, onChange: (updates: Partial<RoutingRule>) => void) => ReactNode
   canEditResources?: (rule: RoutingRule) => boolean
   canEditDescription?: (rule: RoutingRule) => boolean
@@ -83,6 +84,7 @@ export function RoutingTable({
   selectedRuleIds = [],
   onSelectionChange,
   onApplyOutbound,
+  onReplaceOutbound,
   renderResources,
   canEditResources = () => true,
   canEditDescription = () => true,
@@ -98,11 +100,15 @@ export function RoutingTable({
   const importInput = useRef<HTMLInputElement>(null)
   const [bulkOutbound, setBulkOutbound] = useState('')
   const [deleting, setDeleting] = useState(false)
+  const [replacement, setReplacement] = useState<RoutingRule | null>(null)
+  const [replacementTag, setReplacementTag] = useState('')
+  const [replacementAll, setReplacementAll] = useState(false)
+  const [replacing, setReplacing] = useState(false)
   disabled = disabled || deleting
   const selectable = !!onSelectionChange && !!onApplyOutbound
   const selected = new Set(selectedRuleIds.filter(id => rules.some(rule => rule.id === id)))
   const allSelected = rules.length > 0 && selected.size === rules.length
-  const bulkOutbounds = outbounds.filter(out => out.tag !== '@bypass')
+  const bulkOutbounds = outbounds.filter(out => out.tag !== '@bypass' && !out.removed)
 
   const emptyRule: RoutingRule = {
     id: '',
@@ -293,7 +299,11 @@ export function RoutingTable({
                   <td data-label="Исходящие" className="px-3 py-3">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="text-foreground break-words text-ui font-medium"><ProtocolName name={outbounds.find(out => out.tag === rule.outboundTag)?.label || rule.outboundTag} tag={rule.outboundTag}/></span>
-                      {onPing && outbounds.some(out => out.tag === rule.outboundTag) && <button type="button" className={cn('rounded px-1 text-[11px] tabular-nums hover:bg-primary/10', latencyTone(latencies[rule.outboundTag]?.ms,latencies[rule.outboundTag]?.error))} disabled={pingPending !== null} onClick={() => onPing(rule.outboundTag)} title={latencies[rule.outboundTag]?.error || 'Проверить задержку'} aria-label={`Пинг ${rule.outboundTag}`}>{pingPending === rule.outboundTag ? '…' : latencies[rule.outboundTag]?.ms !== undefined ? `${latencies[rule.outboundTag].ms} мс` : latencies[rule.outboundTag]?.error ? '✕' : 'Пинг'}</button>}
+                      {outbounds.some(out => out.tag === rule.outboundTag && out.removed) && <>
+                        <span className="text-xs text-amber-500">Удалён из подписки</span>
+                        {onReplaceOutbound && <Button size="sm" variant="outline" onClick={() => { setReplacement(rule); setReplacementTag(''); setReplacementAll(false) }}>Заменить</Button>}
+                      </>}
+                      {onPing && outbounds.some(out => out.tag === rule.outboundTag && !out.removed) && <button type="button" className={cn('rounded px-1 text-[11px] tabular-nums hover:bg-primary/10', latencyTone(latencies[rule.outboundTag]?.ms,latencies[rule.outboundTag]?.error))} disabled={pingPending !== null} onClick={() => onPing(rule.outboundTag)} title={latencies[rule.outboundTag]?.error || 'Проверить задержку'} aria-label={`Пинг ${rule.outboundTag}`}>{pingPending === rule.outboundTag ? '…' : latencies[rule.outboundTag]?.ms !== undefined ? `${latencies[rule.outboundTag].ms} мс` : latencies[rule.outboundTag]?.error ? '✕' : 'Пинг'}</button>}
                     </div>
                   </td>
                 </tr>
@@ -423,8 +433,8 @@ export function RoutingTable({
                   className="bg-input-background hover:bg-input-background-hover border-input h-ui-control min-w-0 flex-1 rounded-md border px-2.5 text-ui shadow-xs outline-none"
                 >
                   <option value="" disabled>Выберите исходящее</option>
-                  {outbounds.map((out) => (
-                    <option key={out.tag} value={out.tag}>
+                  {outbounds.filter(out => !out.removed || out.tag === editingRule.outboundTag).map((out) => (
+                    <option key={out.tag} value={out.tag} disabled={out.removed}>
                       {out.label || out.tag}{latencies[out.tag]?.ms !== undefined ? ` · ${latencies[out.tag].ms} мс` : ''}
                     </option>
                   ))}
@@ -466,6 +476,33 @@ export function RoutingTable({
       </Dialog>
 
       {/* Picker IP */}
+      <Dialog open={!!replacement} onOpenChange={open => { if (!open && !replacing) setReplacement(null) }}>
+        <DialogContent className="sm:max-w-[520px]">
+          <DialogHeader><DialogTitle>Заменить удалённое подключение</DialogTitle></DialogHeader>
+          <p className="text-sm text-muted-foreground">{outbounds.find(out => out.tag === replacement?.outboundTag)?.label ?? replacement?.outboundTag}</p>
+          <label className="grid gap-2 text-sm">Новое подключение
+            <select aria-label="Новое подключение" value={replacementTag} disabled={replacing} onChange={event => setReplacementTag(event.target.value)} className="bg-input-background border-input h-ui-control rounded-md border px-3 text-ui">
+              <option value="" disabled>Выберите подключение</option>
+              {bulkOutbounds.filter(out => out.protocol !== 'balancer').map(out => <option key={out.tag} value={out.tag}>{out.label || out.tag}</option>)}
+            </select>
+          </label>
+          <label className="grid gap-2 text-sm">Применить
+            <select aria-label="Область замены" value={replacementAll ? 'all' : 'one'} disabled={replacing} onChange={event => setReplacementAll(event.target.value === 'all')} className="bg-input-background border-input h-ui-control rounded-md border px-3 text-ui">
+              <option value="one">Только это правило</option>
+              <option value="all">Все связанные правила, включая устройства</option>
+            </select>
+          </label>
+          <DialogFooter><Button variant="outline" disabled={replacing} onClick={() => setReplacement(null)}>Отмена</Button>
+            <Button disabled={!replacementTag || replacing} onClick={async () => {
+              if (!replacement || !onReplaceOutbound) return
+              setReplacing(true)
+              try { if (await onReplaceOutbound(replacement.id, replacement.outboundTag, replacementTag, replacementAll)) setReplacement(null) }
+              finally { setReplacing(false) }
+            }}>{replacing ? 'Применение…' : 'Заменить'}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <Dialog open={showIpPicker} onOpenChange={setShowIpPicker}>
         <DialogContent className="max-h-[calc(100vh-2rem)] w-[calc(100vw-2rem)] overflow-y-auto sm:max-w-[1100px]">
           <DialogHeader>
