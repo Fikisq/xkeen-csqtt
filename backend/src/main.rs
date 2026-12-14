@@ -40,6 +40,8 @@ mod ruleset_inspector;
 mod settings;
 mod service_lifecycle;
 mod subscription;
+mod subscription_meta;
+mod system_resources;
 mod types;
 mod updater;
 mod version;
@@ -527,6 +529,8 @@ async fn main() {
         .route("/api/autoswitch/check", post(autoswitch::check))
         .route("/api/autoswitch/restore", post(autoswitch::restore))
         .route("/api/subscription/preview", post(subscription::preview_subscription))
+        .route("/api/subscriptions/meta", get(subscription_meta::get_meta).put(subscription_meta::put_meta))
+        .route("/api/system/resources", get(system_resources::get_resources))
         .route("/api/xray/subscription-refresh-check", get(xray_subscription_refresh::dry_run))
         .route("/api/xray/subscription-refresh", post(xray_subscription_refresh::refresh_now))
     .route("/api/csqtt/status", get(csqtt::status))
@@ -600,6 +604,7 @@ async fn main() {
         .route("/clash/{*path}", any(api_relay::proxy_http))
         .route("/clash-ws/{*path}", get(api_relay::proxy_ws))
         .route("/ws", get(websocket::ws_handler))
+        .route("/api/logs/russia-vpn-watch", get(log_sources::watch_result))
         .route("/api/terminal/ws", get(terminal::connect))
         .route("/api/management", post(management_script::control))
         .route_layer(middleware::from_fn({

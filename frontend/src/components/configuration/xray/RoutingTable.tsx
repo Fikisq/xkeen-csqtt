@@ -1,10 +1,12 @@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { Switch } from '@/components/ui/switch'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
-import { IconPencil, IconTrash, IconPlus, IconGripVertical, IconFolder } from '@tabler/icons-react'
+import { IconArrowDown, IconArrowUp, IconCheck, IconChevronDown, IconDownload, IconPencil, IconSearch, IconTrash, IconPlus, IconGripVertical, IconFolder, IconUpload, IconX } from '@tabler/icons-react'
 import { useRef, useState, type ReactNode } from 'react'
 import { GeoDatabasePicker } from '@/components/configuration/GeoDatabasePicker'
 import { ProtocolName, latencyTone } from '@/components/configuration/ProtocolName'
@@ -58,6 +60,126 @@ interface RoutingTableProps {
   resourceLabeler?: (value: string) => string
   editorValid?: boolean
   onEditorOpen?: () => void
+}
+
+function OutboundSelect({
+  value,
+  options,
+  latencies = {},
+  disabled = false,
+  placeholder = 'Выберите исходящее',
+  ariaLabel = 'Исходящее подключение',
+  className,
+  onChange,
+}: {
+  value: string
+  options: Array<{ tag: string; label?: string; removed?: boolean }>
+  latencies?: Record<string, { ms?: number; error?: string }>
+  disabled?: boolean
+  placeholder?: string
+  ariaLabel?: string
+  className?: string
+  onChange: (tag: string) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const selected = options.find((opt) => opt.tag === value)
+  const selectedLat = selected ? latencies[selected.tag] : undefined
+  const filtered = query.trim()
+    ? options.filter((opt) => `${opt.label || opt.tag} ${opt.tag}`.toLowerCase().includes(query.trim().toLowerCase()))
+    : options
+
+  return (
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next)
+        if (!next) setQuery('')
+      }}
+    >
+      <PopoverTrigger
+        render={
+          <button
+            type="button"
+            disabled={disabled}
+            aria-label={ariaLabel}
+            className={cn(
+              'bg-input-background hover:bg-input-background-hover border-input h-ui-control flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 rounded-lg border px-3 text-left text-ui shadow-xs outline-none transition-colors disabled:cursor-not-allowed disabled:opacity-50',
+              className,
+            )}
+          >
+            <span className="flex min-w-0 flex-1 items-center truncate">
+              {selected ? (
+                <ProtocolName name={selected.label || selected.tag} tag={selected.tag} />
+              ) : (
+                <span className="text-muted-foreground">{placeholder}</span>
+              )}
+            </span>
+            <span className="flex shrink-0 items-center gap-2">
+              {selected && selectedLat?.ms !== undefined && (
+                <span className={cn('font-mono text-xs tabular-nums', latencyTone(selectedLat.ms, selectedLat.error))}>
+                  {selectedLat.ms} мс
+                </span>
+              )}
+              <IconChevronDown size={16} className="text-muted-foreground shrink-0" />
+            </span>
+          </button>
+        }
+      />
+      <PopoverContent align="start" className="w-[min(90vw,440px)] p-2">
+        <div className="relative mb-2">
+          <IconSearch size={15} className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2" />
+          <Input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Поиск подключения…"
+            className="h-8 pl-8 text-sm"
+            autoFocus
+          />
+        </div>
+        <div className="max-h-72 space-y-0.5 overflow-y-auto pr-0.5">
+          {filtered.length === 0 ? (
+            <div className="text-muted-foreground px-3 py-4 text-center text-sm">Ничего не найдено</div>
+          ) : (
+            filtered.map((opt) => {
+              const isSelected = opt.tag === value
+              const lat = latencies[opt.tag]
+              return (
+                <button
+                  key={opt.tag}
+                  type="button"
+                  disabled={opt.removed}
+                  onClick={() => {
+                    onChange(opt.tag)
+                    setOpen(false)
+                    setQuery('')
+                  }}
+                  className={cn(
+                    'flex w-full cursor-pointer items-center justify-between gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-45',
+                    isSelected ? 'bg-primary/15 text-foreground font-medium' : 'hover:bg-input-background text-foreground',
+                  )}
+                >
+                  <span className="flex min-w-0 flex-1 items-center gap-2 truncate">
+                    <IconCheck size={14} className={cn('shrink-0', isSelected ? 'text-primary opacity-100' : 'opacity-0')} />
+                    <span className="truncate">
+                      <ProtocolName name={opt.label || opt.tag} tag={opt.tag} />
+                    </span>
+                  </span>
+                  {lat?.ms !== undefined ? (
+                    <span className={cn('shrink-0 font-mono text-xs tabular-nums', latencyTone(lat.ms, lat.error))}>
+                      {lat.ms} мс
+                    </span>
+                  ) : lat?.error ? (
+                    <span className="text-destructive shrink-0 text-xs">ошибка</span>
+                  ) : null}
+                </button>
+              )
+            })
+          )}
+        </div>
+      </PopoverContent>
+    </Popover>
+  )
 }
 
 export function RoutingTable({
@@ -164,47 +286,119 @@ export function RoutingTable({
   </Button>
 
   return (
-    <div className="space-y-4 text-foreground">
-      {/* Заголовок и кнопка добавления */}
-      <div className="flex flex-wrap items-center gap-2">
-        {!deviceMode && showTitle && <h3 className="text-ui-section font-semibold">Маршрутизация</h3>}
-        {!disabled && addRuleButton}
-        {onImportFile && <>
-          <input ref={importInput} type="file" accept=".json,application/json" className="hidden" aria-label="Файл правил для импорта" onChange={event => {
-            const file = event.target.files?.[0]
-            event.target.value = ''
-            if (file) void onImportFile(file)
-          }} />
-          <Button size="sm" variant="outline" disabled={disabled} onClick={() => importInput.current?.click()}>Импорт</Button>
-        </>}
-        {onExportRules && <Button size="sm" variant="outline" onClick={onExportRules}>Экспорт</Button>}
-        <div className="ml-auto flex flex-wrap items-center gap-2">{toolbarAction}</div>
-      </div>
-
-      {selectable && selected.size > 0 && <div className="border-primary/30 bg-primary/5 flex flex-wrap items-center gap-2 rounded-lg border p-3" aria-live="polite">
-        <span className="text-sm font-medium">Выбрано: {selected.size}</span>
-        <select aria-label="Исходящее для выбранных правил" value={bulkOutbound} disabled={disabled} onChange={event => setBulkOutbound(event.target.value)} className="bg-input-background border-input h-9 min-w-0 max-w-full rounded-md border px-2 text-sm sm:max-w-80">
-          <option value="" disabled>Выберите исходящее</option>
-          {bulkOutbounds.map(out => <option key={out.tag} value={out.tag}>{out.label || out.tag}</option>)}
-        </select>
-        <Button size="sm" disabled={disabled || !bulkOutbounds.some(out => out.tag === bulkOutbound)} onClick={() => void onApplyOutbound?.(bulkOutbound)}>Применить к выбранным</Button>
-        {onDeleteSelected && <Button size="sm" variant="destructive" disabled={disabled||deleting||!rules.some(rule=>selected.has(rule.id)&&canDelete(rule))} onClick={async()=>{if(deleting)return;setDeleting(true);try{const ids=rules.filter(rule=>selected.has(rule.id)&&canDelete(rule)).map(rule=>rule.id);if(await onDeleteSelected(ids))onSelectionChange?.([])}finally{setDeleting(false)}}}>{deleting?'Удаляем…':'Удалить выбранные'}</Button>}
-        <Button size="sm" variant="ghost" disabled={disabled||deleting} onClick={() => onSelectionChange?.([])}>Снять выбор</Button>
-        <span className="text-muted-foreground text-xs">Можно также нажать карточку протокола.</span>
-      </div>}
-
-      {/* Таблица правил */}
+    <div className="space-y-3 text-foreground">
+      {/* Таблица правил с единой встроенной шапкой */}
+      <TooltipProvider delayDuration={250}>
       <div className={cn('border-border bg-card overflow-hidden rounded-xl border', disabled && 'opacity-45')} aria-disabled={disabled}>
-        <table className="routing-table text-ui">
-          <colgroup>{selectable&&<col style={{width:40}}/>}<col style={{width:56}}/><col style={{width:112}}/><col style={{width:100}}/><col style={{width:'14%'}}/><col style={{width:100}}/><col/><col style={{width:'22%'}}/></colgroup>
-          <thead className="bg-input-background border-border border-b">
+        {selectable && selected.size > 0 ? (
+          <div className="border-primary/30 bg-primary/10 flex flex-wrap items-center justify-between gap-2.5 border-b px-3.5 py-2.5" aria-live="polite">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="bg-primary text-primary-foreground inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-semibold tabular-nums">
+                Выбрано: {selected.size}
+                <button
+                  type="button"
+                  disabled={disabled || deleting}
+                  onClick={() => onSelectionChange?.([])}
+                  className="hover:bg-primary-foreground/20 -mr-1 ml-0.5 cursor-pointer rounded p-0.5 transition-colors"
+                  title="Снять выделение"
+                  aria-label="Снять выделение"
+                >
+                  <IconX size={13} />
+                </button>
+              </span>
+              <OutboundSelect
+                ariaLabel="Исходящее для выбранных правил"
+                value={bulkOutbound}
+                disabled={disabled}
+                options={bulkOutbounds}
+                latencies={latencies}
+                className="h-9 flex-none sm:w-64"
+                onChange={setBulkOutbound}
+              />
+              <Button size="sm" disabled={disabled || !bulkOutbounds.some(out => out.tag === bulkOutbound)} onClick={() => void onApplyOutbound?.(bulkOutbound)}>
+                Применить
+              </Button>
+            </div>
+            {onDeleteSelected && (
+              <Button
+                size="sm"
+                variant="destructive"
+                disabled={disabled || deleting || !rules.some(rule => selected.has(rule.id) && canDelete(rule))}
+                onClick={async () => {
+                  if (deleting) return
+                  setDeleting(true)
+                  try {
+                    const ids = rules.filter(rule => selected.has(rule.id) && canDelete(rule)).map(rule => rule.id)
+                    if (await onDeleteSelected(ids)) onSelectionChange?.([])
+                  } finally {
+                    setDeleting(false)
+                  }
+                }}
+              >
+                <IconTrash size={15} />
+                {deleting ? 'Удаляем…' : 'Удалить'}
+              </Button>
+            )}
+          </div>
+        ) : (
+          <div className="border-border/70 flex flex-wrap items-center justify-between gap-2 border-b px-3.5 py-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              {!deviceMode && showTitle && <h3 className="text-ui-section mr-1 font-semibold">Маршрутизация</h3>}
+              {!disabled && addRuleButton}
+              {(onImportFile || onExportRules) && (
+                <div className="border-border/70 bg-input-background/70 inline-flex items-center divide-x divide-border/60 overflow-hidden rounded-lg border">
+                  {onImportFile && (
+                    <>
+                      <input
+                        ref={importInput}
+                        type="file"
+                        accept=".json,application/json"
+                        className="hidden"
+                        aria-label="Файл правил для импорта"
+                        onChange={event => {
+                          const file = event.target.files?.[0]
+                          event.target.value = ''
+                          if (file) void onImportFile(file)
+                        }}
+                      />
+                      <button
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => importInput.current?.click()}
+                        className="hover:bg-input-background-hover flex h-8 cursor-pointer items-center gap-1.5 px-2.5 text-sm font-medium transition-colors disabled:opacity-50"
+                      >
+                        <IconUpload size={14} className="text-muted-foreground" />
+                        Импорт
+                      </button>
+                    </>
+                  )}
+                  {onExportRules && (
+                    <button
+                      type="button"
+                      onClick={onExportRules}
+                      className="hover:bg-input-background-hover flex h-8 cursor-pointer items-center gap-1.5 px-2.5 text-sm font-medium transition-colors"
+                    >
+                      <IconDownload size={14} className="text-muted-foreground" />
+                      Экспорт
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+            <div className="ml-auto flex flex-wrap items-center gap-2">{toolbarAction}</div>
+          </div>
+        )}
+
+        <table className="routing-table w-full table-fixed text-ui">
+          <colgroup>{selectable&&<col style={{width:40}}/>}<col style={{width:52}}/><col style={{width:136}}/><col style={{width:84}}/><col style={{width:'17%'}}/><col style={{width:90}}/><col/><col style={{width:'23%'}}/></colgroup>
+          <thead className="bg-input-background/60 border-border border-b">
             <tr>
               {selectable && <th className="px-3 py-3"><Checkbox className="border-ring/50 bg-input-background transition-colors hover:border-primary data-indeterminate:border-primary data-disabled:cursor-not-allowed data-disabled:opacity-40" aria-label="Выбрать все правила" disabled={disabled || !rules.length} checked={allSelected} indeterminate={selected.size > 0 && !allSelected} onCheckedChange={checked => onSelectionChange?.(checked ? rules.map(rule => rule.id) : [])} /></th>}
-              <th className="px-3 py-3 text-left font-medium">#</th>
-              <th className="px-3 py-3 text-left font-medium">Действия</th>
-              <th className="whitespace-nowrap px-2 py-3 text-left font-medium">Включить</th>
+              <th className="px-2 py-3 text-left font-medium">#</th>
+              <th className="px-2 py-3 text-left font-medium">Действия</th>
+              <th className="whitespace-nowrap px-2 py-3 text-left font-medium">Вкл.</th>
               <th className="px-3 py-3 text-left font-medium">Комментарий</th>
-              <th className="px-3 py-3 text-left font-medium">Сеть</th>
+              <th className="px-2 py-3 text-left font-medium">Сеть</th>
               <th className="px-3 py-3 text-left font-medium">Пункт назначения</th>
               <th className="px-3 py-3 text-left font-medium">Исходящие</th>
             </tr>
@@ -217,7 +411,22 @@ export function RoutingTable({
                 </td>
               </tr>
             ) : (
-              rules.map((rule, index) => (
+              rules.map((rule, index) => {
+                const outboundLabel = outbounds.find(out => out.tag === rule.outboundTag)?.label || rule.outboundTag
+                const isRemovedOutbound = outbounds.some(out => out.tag === rule.outboundTag && out.removed)
+                const canPingOutbound = Boolean(onPing && !['block', 'blocked', 'reject', 'blackhole', '@bypass'].includes(rule.outboundTag.toLowerCase()) && outbounds.some(out => out.tag === rule.outboundTag && !out.removed))
+                const hasResources = rule.domain.length > 0 || rule.ip.length > 0
+                const totalResources = rule.domain.length + rule.ip.length
+                const summaryParts: string[] = []
+                if (rule.domain.length > 0) {
+                  summaryParts.push(`Домены: ${rule.domain.slice(0, 2).map(resourceLabeler).join(', ')}${rule.domain.length > 2 ? ` +${rule.domain.length - 2}` : ''}`)
+                }
+                if (rule.ip.length > 0) {
+                  summaryParts.push(`IP: ${rule.ip.slice(0, 2).map(resourceLabeler).join(', ')}${rule.ip.length > 2 ? ` +${rule.ip.length - 2}` : ''}`)
+                }
+                const summaryText = summaryParts.join(' · ')
+
+                return (
                 <tr
                   key={rule.id}
                   className={cn(
@@ -227,7 +436,7 @@ export function RoutingTable({
                     selected.has(rule.id) && 'bg-primary/10'
                   )}
                   draggable={!disabled && canReorder(rule)}
-                  onDragStart={(event) => { if (!disabled && canReorder(rule)) setDraggedIndex(index); else event.preventDefault() }}
+                  onDragStart={(event) => { if (!disabled && canReorder(rule)) { event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', String(index)); setDraggedIndex(index) } else event.preventDefault() }}
                   onDragEnd={() => setDraggedIndex(null)}
                   onDragOver={(e) => e.preventDefault()}
                   onDrop={() => {
@@ -237,15 +446,35 @@ export function RoutingTable({
                     setDraggedIndex(null)
                   }}
                 >
-                  {selectable && <td data-label="Выбрать" className="px-3 py-3"><Checkbox className="border-ring/50 bg-input-background transition-colors hover:border-primary data-disabled:cursor-not-allowed data-disabled:opacity-40" aria-label={`Выбрать ${rule.description || rule.id}`} disabled={disabled} checked={selected.has(rule.id)} onCheckedChange={checked => onSelectionChange?.(checked ? [...selected, rule.id] : [...selected].filter(id => id !== rule.id))} /></td>}
-                  <td data-label="#" className="px-3 py-3">
-                    <div className="flex items-center gap-1.5">
-                      <IconGripVertical className={cn('text-muted-foreground size-4', canReorder(rule) ? 'cursor-grab' : 'opacity-30')} />
-                      <span className="text-muted-foreground text-ui">{index + 1}</span>
+                  {selectable && <td data-label="Выбрать" className="px-3 py-3.5"><Checkbox className="border-ring/50 bg-input-background transition-colors hover:border-primary data-disabled:cursor-not-allowed data-disabled:opacity-40" aria-label={`Выбрать ${rule.description || rule.id}`} disabled={disabled} checked={selected.has(rule.id)} onCheckedChange={checked => onSelectionChange?.(checked ? [...selected, rule.id] : [...selected].filter(id => id !== rule.id))} /></td>}
+                  <td data-label="#" className="px-2 py-3.5">
+                    <div className="flex items-center gap-1">
+                      <IconGripVertical className={cn('text-muted-foreground size-4 shrink-0', canReorder(rule) ? 'cursor-grab' : 'opacity-30')} />
+                      <span className="text-muted-foreground text-ui tabular-nums">{index + 1}</span>
                     </div>
                   </td>
-                  <td data-label="Действия" className="px-3 py-3">
+                  <td data-label="Действия" className="px-2 py-3.5">
                     <div className="flex items-center gap-1">
+                      <Button
+                        size="icon-xs"
+                        variant="outline"
+                        disabled={disabled || !canReorder(rule) || index === 0 || !canReorder(rules[index - 1])}
+                        onClick={() => onReorder(index, index - 1)}
+                        title="Переместить выше"
+                        aria-label={`Переместить выше ${rule.description || rule.id}`}
+                      >
+                        <IconArrowUp />
+                      </Button>
+                      <Button
+                        size="icon-xs"
+                        variant="outline"
+                        disabled={disabled || !canReorder(rule) || index >= rules.length - 1 || !canReorder(rules[index + 1])}
+                        onClick={() => onReorder(index, index + 1)}
+                        title="Переместить ниже"
+                        aria-label={`Переместить ниже ${rule.description || rule.id}`}
+                      >
+                        <IconArrowDown />
+                      </Button>
                       <Button
                         size="icon-xs"
                         variant="outline"
@@ -266,52 +495,104 @@ export function RoutingTable({
                       </Button>}
                     </div>
                   </td>
-                  <td data-label="Включить" className="px-3 py-3">
+                  <td data-label="Включить" className="px-2 py-3.5">
                     <Switch size="sm" checked={rule.enabled} disabled={disabled || !canToggle(rule)} onCheckedChange={() => onToggleEnabled(rule.id)} aria-label={`${rule.enabled ? 'Выключить' : 'Включить'} ${rule.description}`} />
                   </td>
-                  <td data-label="Комментарий" className="px-3 py-3">
-                    <span className="text-foreground">{rule.description || '—'}</span>
+                  <td data-label="Комментарий" className="px-3 py-3.5">
+                    <Tooltip>
+                      <TooltipTrigger render={
+                        <span className="text-foreground block truncate">{rule.description || '—'}</span>
+                      } />
+                      {rule.description && (
+                        <TooltipContent side="top" className="max-w-xs break-words text-xs">
+                          {rule.description}
+                        </TooltipContent>
+                      )}
+                    </Tooltip>
                   </td>
-                  <td data-label="Сеть" className="px-3 py-3">
-                    <span className="text-muted-foreground text-ui uppercase">
-                      {rule.networkMixed ? 'Смешанная' : rule.network || 'tcp,udp'}
+                  <td data-label="Сеть" className="px-2 py-3.5 whitespace-nowrap">
+                    <span className="text-muted-foreground text-sm uppercase">
+                      {rule.networkMixed ? 'Смеш.' : rule.network || 'tcp,udp'}
                     </span>
                   </td>
-                  <td data-label="Пункт назначения" className="px-3 py-3">
-                    <div className="text-muted-foreground flex flex-col gap-0.5 break-words text-ui">
-                      {rule.domain.length > 0 && (
-                        <div>
-                          <span className="text-foreground font-medium">Домены:</span>{' '}
-                          {rule.domain.slice(0, 2).map(value => <span key={value} title={value} className="mr-2">{resourceLabeler(value)}</span>)}
-                          {rule.domain.length > 2 && ` +${rule.domain.length - 2}`}
-                        </div>
-                      )}
-                      {rule.ip.length > 0 && (
-                        <div>
-                          <span className="text-foreground font-medium">IP:</span>{' '}
-                          {rule.ip.slice(0, 2).map(value => <span key={value} title={value} className="mr-2">{resourceLabeler(value)}</span>)}
-                          {rule.ip.length > 2 && ` +${rule.ip.length - 2}`}
-                        </div>
-                      )}
-                      {!rule.domain.length && !rule.ip.length && '—'}
-                    </div>
+                  <td data-label="Пункт назначения" className="px-3 py-3.5">
+                    {hasResources ? (
+                      <Tooltip>
+                        <TooltipTrigger render={
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <span className="text-muted-foreground min-w-0 truncate text-ui">{summaryText}</span>
+                            {totalResources > 2 && (
+                              <span className="border-border/70 bg-input-background text-muted-foreground shrink-0 rounded px-1.5 py-0.5 font-mono text-xs">
+                                {totalResources}
+                              </span>
+                            )}
+                          </div>
+                        } />
+                        <TooltipContent side="top" className="max-w-md space-y-1.5 p-3 text-left">
+                          {rule.domain.length > 0 && (
+                            <div className="space-y-0.5">
+                              <div className="text-[11px] font-semibold uppercase tracking-wide opacity-75">Домены ({rule.domain.length})</div>
+                              <div className="max-h-40 space-y-0.5 overflow-y-auto font-mono text-xs">
+                                {rule.domain.map((value) => (
+                                  <div key={value} className="break-all">{resourceLabeler(value)}</div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                          {rule.ip.length > 0 && (
+                            <div className="space-y-0.5">
+                              <div className="text-[11px] font-semibold uppercase tracking-wide opacity-75">IP ({rule.ip.length})</div>
+                              <div className="max-h-40 space-y-0.5 overflow-y-auto font-mono text-xs">
+                                {rule.ip.map((value) => (
+                                  <div key={value} className="break-all">{resourceLabeler(value)}</div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        </TooltipContent>
+                      </Tooltip>
+                    ) : (
+                      <span className="text-muted-foreground">—</span>
+                    )}
                   </td>
-                  <td data-label="Исходящие" className="px-3 py-3">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-foreground break-words text-ui font-medium"><ProtocolName name={outbounds.find(out => out.tag === rule.outboundTag)?.label || rule.outboundTag} tag={rule.outboundTag}/></span>
-                      {outbounds.some(out => out.tag === rule.outboundTag && out.removed) && <>
-                        <span className="text-xs text-amber-500">Удалён из подписки</span>
-                        {onReplaceOutbound && <Button size="sm" variant="outline" onClick={() => { setReplacement(rule); setReplacementTag(''); setReplacementAll(false) }}>Заменить</Button>}
-                      </>}
-                      {onPing && outbounds.some(out => out.tag === rule.outboundTag && !out.removed) && <button type="button" className={cn('rounded px-1 text-[11px] tabular-nums hover:bg-primary/10', latencyTone(latencies[rule.outboundTag]?.ms,latencies[rule.outboundTag]?.error))} disabled={pingPending !== null} onClick={() => onPing(rule.outboundTag)} title={latencies[rule.outboundTag]?.error || 'Проверить задержку'} aria-label={`Пинг ${rule.outboundTag}`}>{pingPending === rule.outboundTag ? '…' : latencies[rule.outboundTag]?.ms !== undefined ? `${latencies[rule.outboundTag].ms} мс` : latencies[rule.outboundTag]?.error ? '✕' : 'Пинг'}</button>}
+                  <td data-label="Исходящие" className="px-3 py-3.5">
+                    <div className="flex min-w-0 items-center justify-between gap-2">
+                      <Tooltip>
+                        <TooltipTrigger render={
+                          <span className="text-foreground min-w-0 truncate text-ui font-medium">
+                            <ProtocolName name={outboundLabel} tag={rule.outboundTag} />
+                          </span>
+                        } />
+                        <TooltipContent side="top" className="max-w-xs break-words text-xs">
+                          {outboundLabel}
+                        </TooltipContent>
+                      </Tooltip>
+                      {isRemovedOutbound && onReplaceOutbound && (
+                        <Button size="sm" variant="outline" className="h-7 shrink-0 px-2 text-xs text-amber-500" onClick={() => { setReplacement(rule); setReplacementTag(''); setReplacementAll(false) }}>
+                          Заменить
+                        </Button>
+                      )}
+                      {canPingOutbound && (
+                        <button
+                          type="button"
+                          className={cn('shrink-0 rounded px-1.5 py-0.5 text-xs tabular-nums hover:bg-primary/10', latencyTone(latencies[rule.outboundTag]?.ms, latencies[rule.outboundTag]?.error))}
+                          disabled={pingPending !== null}
+                          onClick={() => onPing?.(rule.outboundTag)}
+                          title={latencies[rule.outboundTag]?.error || 'Проверить задержку'}
+                          aria-label={`Пинг ${rule.outboundTag}`}
+                        >
+                          {pingPending === rule.outboundTag ? '…' : latencies[rule.outboundTag]?.ms !== undefined ? `${latencies[rule.outboundTag].ms} мс` : latencies[rule.outboundTag]?.error ? '✕' : 'Пинг'}
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>
-              ))
+              )})
             )}
           </tbody>
         </table>
       </div>
+      </TooltipProvider>
 
       {/* Модальное окно редактирования */}
       <Dialog open={editingRule !== null} onOpenChange={(open) => !open && closeDialog()}>
@@ -427,18 +708,14 @@ export function RoutingTable({
                   Исходящее подключение
                 </label>
                 <div className="flex items-center gap-2">
-                <select
+                <OutboundSelect
+                  ariaLabel="Исходящее подключение"
                   value={editingRule.outboundTag}
-                  onChange={(e) => updateEditingRule({ outboundTag: e.target.value })}
-                  className="bg-input-background hover:bg-input-background-hover border-input h-ui-control min-w-0 flex-1 rounded-md border px-2.5 text-ui shadow-xs outline-none"
-                >
-                  <option value="" disabled>Выберите исходящее</option>
-                  {outbounds.filter(out => !out.removed || out.tag === editingRule.outboundTag).map((out) => (
-                    <option key={out.tag} value={out.tag} disabled={out.removed}>
-                      {out.label || out.tag}{latencies[out.tag]?.ms !== undefined ? ` · ${latencies[out.tag].ms} мс` : ''}
-                    </option>
-                  ))}
-                </select>
+                  disabled={disabled}
+                  options={outbounds.filter(out => !out.removed || out.tag === editingRule.outboundTag)}
+                  latencies={latencies}
+                  onChange={(tag) => updateEditingRule({ outboundTag: tag })}
+                />
                 {onPing && outbounds.some(out => out.tag === editingRule.outboundTag) && <Button size="sm" variant="outline" disabled={pingPending !== null} onClick={() => onPing(editingRule.outboundTag)}>{pingPending === editingRule.outboundTag ? 'Проверка…' : latencies[editingRule.outboundTag]?.ms !== undefined ? `${latencies[editingRule.outboundTag].ms} мс` : 'Пинг'}</Button>}
                 </div>
               </div>

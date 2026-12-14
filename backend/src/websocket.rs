@@ -147,6 +147,7 @@ async fn handle_socket(socket: WebSocket, state: AppState, initial_path: String)
     let (mut tx, mut rx) = socket.split();
     let mut log_rx = state.log_tx.subscribe();
     let mut path = initial_path;
+    let mut watch_modified = None;
     let mut query = String::new();
     let tz = state.settings.read().unwrap().log.timezone;
 
@@ -182,6 +183,7 @@ async fn handle_socket(socket: WebSocket, state: AppState, initial_path: String)
                                     continue;
                                 };
                                 path = next_path;
+                                watch_modified = None;
 
                                 let p = path.clone();
                                 let q = query.clone();
@@ -202,6 +204,9 @@ async fn handle_socket(socket: WebSocket, state: AppState, initial_path: String)
                                 if tx.send(Message::Text(msg.to_string().into())).await.is_err() { break; }
                             },
                             Some("clear") => {
+                                if path == log_sources::WATCH_PATH {
+                                    continue;
+                                }
                                 let p = path.clone();
                                 let cleared = tokio::task::spawn_blocking(move || {
                                     // Clear the existing file; never create an arbitrary path.
@@ -238,14 +243,24 @@ async fn handle_socket(socket: WebSocket, state: AppState, initial_path: String)
                     Err(_) => break,
                 };
                 if changed_path == path {
+                    let replace = path == log_sources::WATCH_PATH;
+                    if replace {
+                        // The monitor rotates its journal with an atomic rename.
+                        let modified = tokio::fs::metadata(&path).await.ok().and_then(|m| m.modified().ok());
+                        if watch_modified == Some(modified) { continue; }
+                        watch_modified = Some(modified);
+                    }
                     let tz = state.settings.read().unwrap().log.timezone;
                     let p = path.clone();
                     let q = query.clone();
                     let off_curr = offset;
-                    let (t, l, new_off) = tokio::task::spawn_blocking(move || read_log_file(p, off_curr, q, false, tz)).await.unwrap();
+                    let (t, l, new_off) = tokio::task::spawn_blocking(move || read_log_file(p, off_curr, q, replace, tz)).await.unwrap();
                     offset = new_off;
 
-                    if !l.is_empty() {
+                    if replace {
+                        let msg = if l.is_empty() { serde_json::json!({"type": "clear"}) } else { serde_json::json!({"type": t, "lines": l}) };
+                        if tx.send(Message::Text(msg.to_string().into())).await.is_err() { break; }
+                    } else if !l.is_empty() {
                         let content = l.join("\n");
                         if tx.send(Message::Text(serde_json::json!({"type": t, "content": content}).to_string().into())).await.is_err() { break; }
                     } else if t == "clear" {

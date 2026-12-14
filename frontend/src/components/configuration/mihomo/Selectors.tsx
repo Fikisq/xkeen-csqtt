@@ -13,7 +13,7 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 import {
   IconBoltFilled,
-  IconGripVertical,
+  
   IconFolder,
   IconPlugX,
 } from '@tabler/icons-react'
@@ -239,6 +239,7 @@ function SelectorsBody({ clashApiPort, mode, clashApiSecret, clashApiUnix, confi
   const error = useRoutingProxies((s) => s.error)
   const [deviceIp, setDeviceIp] = useState(() => sessionStorage.getItem(DEVICE_IP_KEY) ?? '')
   const [newIp, setNewIp] = useState('')
+  const [expanded, setExpanded] = useState(true)
   const [pickerOpen, setPickerOpen] = useState(false)
   const [devicePending, setDevicePending] = useState(false)
   const testingGroups = useSelectorsStore((s) => s.testingAll)
@@ -499,24 +500,29 @@ function SelectorsBody({ clashApiPort, mode, clashApiSecret, clashApiUnix, confi
 
   return (
     <TooltipProvider delayDuration={500}>
-      <div className="space-y-4 p-4">
+      <div className="space-y-4 p-3">
         <div className="grid gap-4 lg:grid-cols-[210px_minmax(0,1fr)]">
         <DeviceSidebar devices={devices.map(profile=>profile.ip)} selected={deviceIp} disabled={devicePending} onSelect={setDeviceIp} onRemove={ip=>{void changeDevice(ip,null).then(saved=>{if(saved&&deviceIp===ip)setDeviceIp('')})}}>
           <Input className="mt-2" value={newIp} onChange={event=>setNewIp(event.target.value)} placeholder="192.168.0.20" aria-label="IP нового устройства"/>
           <Button size="sm" variant="outline" disabled={!validDeviceIp(newIp)||devices.some(device=>device.ip===newIp.trim())||devicePending} onClick={async()=>{const ip=newIp.trim();if(await changeDevice(ip,'VPN')){setDeviceIp(ip);setNewIp('')}}}>+ Добавить IP</Button>
         </DeviceSidebar>
-        <div className="protocol-container min-w-0 space-y-3">
+        <div className="protocol-container min-w-0 space-y-4">
         <ConnectionPicker open={pickerOpen} onOpenChange={setPickerOpen} connections={allCards.map(name=>({tag:name,label:displayName(name),details:nodeTransports[name]??(allProxyData[name]?getProxyTransport(allProxyData[name]!):'')}))} shown={cardsView.visible} limit={cardsView.limit} activeTag={activeCard} onToggle={cardsView.toggle} latencies={tableLatencies} pingPending={Object.entries(testingSingle).find(([,value])=>value)?.[0]??null} ping={testSingle}/>
-        <section className="border-border bg-input-background order-1 space-y-3 rounded-xl border p-3">
-          <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-ui-section font-semibold">Протоколы</h3><div className="ml-auto flex items-center gap-2"><Button size="sm" variant="outline" onClick={()=>setPickerOpen(true)}>Все подключения ({allCards.length})</Button><Button size="sm" variant="outline" onClick={() => window.dispatchEvent(new Event('mihomo:open-subscriptions'))}>Подписки</Button><Button size="sm" variant="outline" disabled={!!testingGroups[generalSelector ?? 'VPN']} onClick={() => void testAll(generalSelector ?? 'VPN', protocolCards.filter(name => canProbe(allProxyData[name])))}><IconBoltFilled size={16} />{testingGroups[generalSelector ?? 'VPN'] ? 'Проверка…' : 'Пинг'}</Button></div></div>
-          <div ref={cardsView.gridRef} className="protocol-grid">
+        <section className="protocols">
+          <div className="flex flex-wrap items-center justify-between gap-2"><h3>
+        <button type="button" className="protocol-toggle" aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="2"/></svg>
+          Протоколы
+        </button>
+      </h3><div className="ml-auto flex items-center gap-2"><Button size="sm" variant="outline" onClick={resetCards} title="Стандартный порядок" aria-label="Стандартный порядок">↺</Button><Button size="sm" variant="outline" onClick={()=>setPickerOpen(true)}>Все подключения ({allCards.length})</Button><Button size="sm" variant="outline" disabled={!!testingGroups[generalSelector ?? 'VPN']} onClick={() => void testAll(generalSelector ?? 'VPN', protocolCards.filter(name => canProbe(allProxyData[name])))}><IconBoltFilled size={16} />{testingGroups[generalSelector ?? 'VPN'] ? 'Проверка…' : 'Пинг'}</Button></div></div>
+          <div hidden={!expanded} ref={cardsView.gridRef} className="protocol-grid">
             {cardsView.visible.map((name) => {
               const proxy = allProxyData[name]
               const delay = proxy ? getLastDelay(proxy) : null
               const selected = activeDevice ? activeDevice.choices.VPN === name : allProxyData[generalSelector ?? 'VPN']?.now === name
               return <div key={name} draggable title="Перетащите карточку, чтобы изменить порядок" onDragStart={event => { event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', name); setDraggedProtocol(name) }} onDragEnd={() => setDraggedProtocol(null)} onDragOver={event => { if (draggedProtocol) event.preventDefault() }} onDrop={event => { event.preventDefault(); if (draggedProtocol) moveCard(draggedProtocol, name, allCards); setDraggedProtocol(null) }} className={cn('relative cursor-grab rounded-md border text-ui transition-colors active:cursor-grabbing', selected ? 'border-blue-400 bg-blue-500/20' : 'border-ring/40 hover:border-blue-400 hover:bg-blue-500/10')}>
-                <button type="button" className="flex h-full min-w-0 w-full flex-col gap-1 px-3 py-1.5 text-left" onClick={() => { if (activeDevice) void changeDevice(activeDevice.ip, 'VPN', name === 'DIRECT' ? '@direct' : name); else void onSelectDraft(generalSelector ?? 'VPN', name) }}>
-                  <IconGripVertical size={15} className="text-muted-foreground absolute bottom-2 right-2" aria-label="Перетащить карточку" /><span title={name} className="line-clamp-2 h-10 shrink-0 w-full break-words pr-16 font-medium leading-5"><ProtocolName name={displayName(name)} tag={name}/></span>
+                <button type="button" aria-pressed={selected} className="flex h-full min-w-0 w-full flex-col gap-1 px-3 py-1.5 text-left" onClick={() => { if (activeDevice) void changeDevice(activeDevice.ip, 'VPN', name === 'DIRECT' ? '@direct' : name); else void onSelectDraft(generalSelector ?? 'VPN', name) }}>
+                  <span title={name} className="line-clamp-2 h-10 shrink-0 w-full break-words pr-16 font-medium leading-5"><ProtocolName name={displayName(name)} tag={name}/></span>
                   <span className="text-muted-foreground line-clamp-1 break-words text-[13px]">{nodeTransports[name] ?? (proxy ? getProxyTransport(proxy) : 'Прямое соединение')}</span>
                 </button>
                 {canProbe(proxy) && <button type="button" className={cn('absolute right-2 top-1.5 w-16 rounded p-1 text-xs font-normal tabular-nums hover:bg-blue-500/20', delay === null ? 'text-sky-400' : delayColor(delay))} title={pingErrors[name] || 'HTTPS через выбранное подключение'} aria-label={`Пинг ${name}`} onClick={() => void testSingle(name)}>{useSelectorsStore.getState().testingSingle[name] ? '…' : delay === null ? <IconBoltFilled size={17} /> : delay > 0 ? `${delay} мс` : '✕'}</button>}
@@ -524,7 +530,7 @@ function SelectorsBody({ clashApiPort, mode, clashApiSecret, clashApiUnix, confi
             })}
           </div>
         </section>
-        <p className="text-muted-foreground order-1 text-xs">Карточки можно перетаскивать мышью. <button type="button" className="ml-2 underline" onClick={resetCards}>Стандартный порядок</button></p>
+        
         <div>
           <RoutingTable rules={tableRules} outbounds={tableOutbounds} inbounds={[]} showTitle={false}
             disabled={routePending || devicePending} deviceMode={!!activeDevice}

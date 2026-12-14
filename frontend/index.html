@@ -8,10 +8,11 @@
     <script>
       (() => {
         const theme = localStorage.getItem('theme')
-        const resolvedTheme = ['light', 'dark', 'auto', 'midnight'].includes(theme) ? theme : 'midnight'
-        const isDark = ['dark', 'midnight'].includes(resolvedTheme) || (resolvedTheme === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches)
+        const resolvedTheme = theme === 'oled' ? 'oled' : 'dark'
+        const font = localStorage.getItem('font') || 'golos-text'
         document.documentElement.dataset.palette = resolvedTheme
-        document.documentElement.classList.toggle('dark', isDark)
+        document.documentElement.dataset.font = font
+        document.documentElement.classList.add('dark')
       })()
     </script>
     <title>XKeen UI</title>

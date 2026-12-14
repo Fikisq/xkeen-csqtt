@@ -11,7 +11,6 @@ import {
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ButtonGroup } from '@/components/ui/button-group'
-import { Card, CardContent } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import { UtilityPanel } from '@/components/configuration/UtilityPanel'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -22,7 +21,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { apiCall } from '@/lib/api'
 import { useAppContext } from '@/lib/store'
-import { IconAlertTriangle, IconInfoCircle, IconBox, IconBoxOff, IconChevronDown, IconPencil, IconPlus, IconRestore, IconTrash } from '@tabler/icons-react'
+import { IconAlertTriangle, IconBox, IconBoxOff, IconChevronDown, IconDownload, IconPencil, IconPlus, IconRestore, IconTrash, IconUpload } from '@tabler/icons-react'
 import { useCallback, useEffect, useState, useRef } from 'react'
 
 type BackupContent = 'xkeen' | 'xkeen-ui' | 'xray' | 'mihomo' | 'csqtt' | 'wdtt-plus'
@@ -273,184 +272,279 @@ export function BackupsModal({ open, onOpenChange, onRefreshConfigs, embedded = 
   const activeDialogAction = dialogAction ?? confirmAction
   const selectedBackup = backups.find(backup => backup.name === selectedName) ?? backups[0]
 
+  const uploadInputEl = (
+    <input
+      ref={uploadRef}
+      type="file"
+      accept=".tar"
+      className="hidden"
+      onChange={async (event) => {
+        const file = event.target.files?.[0]
+        event.target.value = ''
+        if (!file) return
+        setPendingAction('upload')
+        try {
+          if (file.size > 16 * 1024 * 1024) throw new Error('Архив больше 16 МБ')
+          const response = await fetch('/api/backup/upload', { method: 'POST', body: file })
+          const result = await response.json()
+          if (!response.ok || !result.success) throw new Error(result.error || 'Не удалось загрузить архив')
+          await loadBackups(true)
+          showToast('Архив загружен. Для применения выберите «Восстановить»')
+        } catch (error) {
+          showToast(error instanceof Error ? error.message : 'Ошибка загрузки', 'error')
+        } finally {
+          setPendingAction(null)
+        }
+      }}
+    />
+  )
+
+  const downloadBackupFile = async (name: string) => {
+    setPendingAction('download')
+    try {
+      const response = await fetch(`/api/backup/download?name=${encodeURIComponent(name)}`)
+      if (!response.ok) throw new Error('Не удалось скачать архив')
+      const url = URL.createObjectURL(await response.blob())
+      const link = document.createElement('a')
+      link.href = url
+      link.download = name
+      link.click()
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Ошибка скачивания', 'error')
+    } finally {
+      setPendingAction(null)
+    }
+  }
+
+  const workbench = (
+    <div className="border-border bg-card flex min-h-[calc(100dvh-84px)] flex-col overflow-hidden rounded-xl border">
+      {uploadInputEl}
+
+      {/* Compact single-row header */}
+      <div className="border-border/70 flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <h2 className="text-ui-section flex items-center gap-2 font-semibold">
+            <IconBox size={19} className="text-primary" />
+            Резервные копии
+          </h2>
+          <Badge variant="secondary">{backups.length}</Badge>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <KeepLatestBackupsToggle
+            id="keep-latest-backups-v2"
+            checked={keepLatestBackups}
+            disabled={pendingAction !== null}
+            onCheckedChange={setKeepLatestBackups}
+          />
+          <Button size="sm" variant="outline" disabled={pendingAction !== null} onClick={() => uploadRef.current?.click()}>
+            <IconUpload size={15} />
+            Загрузить
+          </Button>
+          <Button size="sm" disabled={pendingAction !== null} onClick={() => void createBackup()}>
+            {pendingAction === 'create' ? <Spinner data-icon="inline-start" /> : <IconPlus size={15} />}
+            Создать копию
+          </Button>
+        </div>
+      </div>
+
+      {/* Clean full-width backups table */}
+      <div className="flex-1 overflow-x-auto">
+        {isLoading ? (
+          <div className="text-muted-foreground flex min-h-52 items-center justify-center gap-2 text-sm">
+            <Spinner />
+            Загрузка бэкапов…
+          </div>
+        ) : backups.length === 0 ? (
+          <div className="flex min-h-64 items-center justify-center p-8">
+            <Empty className="max-w-md border-0">
+              <EmptyHeader>
+                <EmptyMedia variant="icon">
+                  <IconBoxOff />
+                </EmptyMedia>
+                <EmptyTitle>Резервных копий пока нет</EmptyTitle>
+              </EmptyHeader>
+              <EmptyContent>
+                <Button onClick={() => void createBackup()} disabled={pendingAction !== null}>
+                  {pendingAction === 'create' ? <Spinner data-icon="inline-start" /> : <IconPlus data-icon="inline-start" />}
+                  Создать первую копию
+                </Button>
+              </EmptyContent>
+            </Empty>
+          </div>
+        ) : (
+          <table className="w-full text-left text-ui">
+            <thead className="border-border/60 bg-input-background/50 text-muted-foreground border-b text-xs uppercase tracking-wide">
+              <tr>
+                <th className="px-4 py-3 font-medium">Копия</th>
+                <th className="px-4 py-3 font-medium">Состав архива</th>
+                <th className="w-28 px-4 py-3 font-medium">Размер</th>
+                <th className="w-80 px-4 py-3 text-right font-medium">Действия</th>
+              </tr>
+            </thead>
+            <tbody className="divide-border/50 divide-y">
+              {backups.map((backup) => {
+                const isSelected = selectedBackup?.name === backup.name
+                const contents = getBackupContents(backup)
+                const isRestoring = pendingAction?.startsWith(`restore:${backup.name}:`) ?? false
+                const isDeleting = pendingAction === `delete:${backup.name}`
+                const isBusy = pendingAction !== null && !isRestoring && !isDeleting
+                const isRestoreDisabled = isBusy || isDeleting || contents.length === 0
+                const title = backupTitle(backup.name)
+                const dateStr = backupDate(backup.mtime)
+
+                return (
+                  <tr
+                    key={backup.name}
+                    onClick={() => setSelectedName(backup.name)}
+                    className={`cursor-pointer transition-colors ${
+                      isSelected ? 'bg-primary/8' : 'hover:bg-input-background/50'
+                    }`}
+                  >
+                    <td className="px-4 py-3 align-middle">
+                      {renamingName === backup.name ? (
+                        <input
+                          autoFocus
+                          onClick={(e) => e.stopPropagation()}
+                          className="border-border bg-input-background flex h-8 w-full max-w-xs rounded-md border px-2 text-sm"
+                          value={renameValue}
+                          onChange={(e) => setRenameValue(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') void submitRename(backup.name)
+                            if (e.key === 'Escape') cancelRename()
+                          }}
+                          onBlur={() => void submitRename(backup.name)}
+                          disabled={pendingAction !== null}
+                        />
+                      ) : (
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-medium tabular-nums">{title}</span>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="text-muted-foreground hover:text-foreground size-6"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              startRename(backup.name)
+                            }}
+                            disabled={pendingAction !== null}
+                            aria-label={`Переименовать ${backup.name}`}
+                          >
+                            <IconPencil className="size-3.5" />
+                          </Button>
+                        </div>
+                      )}
+                      {title !== dateStr && <div className="text-muted-foreground text-xs">{dateStr}</div>}
+                    </td>
+
+                    <td className="px-4 py-3 align-middle">
+                      <div className="flex flex-wrap gap-1.5">
+                        {contents.length > 0 ? (
+                          contents.map((content) => (
+                            <ContentBadge key={content} content={content} files={backup.content?.[content] ?? []} />
+                          ))
+                        ) : (
+                          <Badge variant="outline">Пусто</Badge>
+                        )}
+                      </div>
+                    </td>
+
+                    <td className="text-muted-foreground px-4 py-3 align-middle font-mono text-sm whitespace-nowrap">
+                      {formatBytes(backup.size)}
+                    </td>
+
+                    <td className="px-4 py-3 align-middle" onClick={(e) => e.stopPropagation()}>
+                      <div className="flex flex-wrap items-center justify-end gap-1.5">
+                        <ButtonGroup>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setConfirmAction({ type: 'restore', name: backup.name })}
+                            disabled={isRestoreDisabled}
+                          >
+                            {isRestoring ? <Spinner data-icon="inline-start" /> : <IconRestore size={15} />}
+                            Восстановить
+                          </Button>
+                          <DropdownMenu modal={false}>
+                            <DropdownMenuTrigger
+                              render={
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  className="px-2"
+                                  disabled={isRestoreDisabled || contents.length <= 1}
+                                  aria-label="Выборочное восстановление"
+                                >
+                                  <IconChevronDown size={15} />
+                                </Button>
+                              }
+                            />
+                            <DropdownMenuContent align="end" className="min-w-40">
+                              {contents.map((content) => (
+                                <DropdownMenuItem
+                                  key={content}
+                                  onClick={() => setConfirmAction({ type: 'restore', name: backup.name, contents: [content] })}
+                                >
+                                  {CONTENT_LABELS[content]}
+                                </DropdownMenuItem>
+                              ))}
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        </ButtonGroup>
+
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={pendingAction !== null}
+                          onClick={() => void downloadBackupFile(backup.name)}
+                          title="Скачать архив"
+                          aria-label="Скачать архив"
+                        >
+                          <IconDownload size={15} />
+                        </Button>
+
+                        <Button
+                          variant="destructive"
+                          size="sm"
+                          onClick={() => setConfirmAction({ type: 'delete', name: backup.name })}
+                          disabled={isBusy || isRestoring}
+                          title="Удалить копию"
+                          aria-label="Удалить копию"
+                        >
+                          {isDeleting ? <Spinner data-icon="inline-start" /> : <IconTrash size={15} />}
+                        </Button>
+                      </div>
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </div>
+  )
+
   return (
     <TooltipProvider>
-      <UtilityPanel embedded={embedded} open={open} onOpenChange={onOpenChange} title={<><IconBox size={24} className="text-chart-2" /> Резервные копии</>} description="Настройки панели, XKeen, Xray, Mihomo, CSQTT и WDTT Plus. Геобазы, логи и исполняемые файлы в архив не входят.">
-
-
-          <p className="text-muted-foreground flex items-center gap-2 text-xs"><IconInfoCircle size={16} />Архив содержит секреты подключений</p>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" variant="outline" disabled={pendingAction !== null} onClick={() => uploadRef.current?.click()}>Загрузить архив с компьютера</Button>
-            <KeepLatestBackupsToggle id="keep-latest-backups" checked={keepLatestBackups} disabled={pendingAction !== null} onCheckedChange={setKeepLatestBackups} />
-            <Button className="ml-auto" size="sm" disabled={pendingAction !== null} onClick={() => void createBackup()}><IconPlus size={15} />Создать копию</Button>
-            <input ref={uploadRef} type="file" accept=".tar" className="hidden" onChange={async (event) => {
-              const file = event.target.files?.[0]; event.target.value = ''; if (!file) return
-              setPendingAction('upload')
-              try {
-                if (file.size > 16 * 1024 * 1024) throw new Error('Архив больше 16 МБ')
-                const response = await fetch('/api/backup/upload', { method: 'POST', body: file })
-                const result = await response.json()
-                if (!response.ok || !result.success) throw new Error(result.error || 'Не удалось загрузить архив')
-                await loadBackups(true); showToast('Архив загружен. Для применения выберите «Восстановить»')
-              } catch (error) { showToast(error instanceof Error ? error.message : 'Ошибка загрузки', 'error') }
-              finally { setPendingAction(null) }
-            }} />
-          </div>
-          <ScrollArea className="min-h-0 flex-1">
-            <div className="px-1 py-1.5 pr-3">
-              {isLoading ? (
-                <div className="text-muted-foreground flex min-h-52 items-center justify-center gap-2 text-sm">
-                  <Spinner />
-                  Загрузка бэкапов...
-                </div>
-              ) : backups.length === 0 ? (
-                <Empty className="min-h-64 border">
-                  <EmptyHeader>
-                    <EmptyMedia variant="icon">
-                      <IconBoxOff />
-                    </EmptyMedia>
-                    <EmptyTitle>Бэкапы не найдены</EmptyTitle>
-                  </EmptyHeader>
-                  <EmptyContent>
-                    <div className="flex flex-wrap items-center justify-center gap-3">
-                      <KeepLatestBackupsToggle
-                        id="keep-latest-backups-empty"
-                        checked={keepLatestBackups}
-                        disabled={pendingAction !== null}
-                        onCheckedChange={setKeepLatestBackups}
-                      />
-                      <Button variant="outline" onClick={() => void createBackup()} disabled={pendingAction !== null}>
-                        {pendingAction === 'create' ? <Spinner data-icon="inline-start" /> : <IconPlus data-icon="inline-start" />}
-                        Создать бэкап
-                      </Button>
-                    </div>
-                  </EmptyContent>
-                </Empty>
-              ) : (
-                <div className="backup-master space-y-3 md:space-y-0">
-                  <div className="space-y-2">{backups.map(backup => <button key={backup.name} type="button" aria-pressed={selectedBackup?.name === backup.name} onClick={() => setSelectedName(backup.name)} className={`w-full min-w-0 rounded-xl border px-5 py-5 text-left text-ui transition-colors ${selectedBackup?.name === backup.name ? 'border-primary bg-primary/10' : 'border-border bg-input-background hover:border-primary/50'}`}>
-                    <span className="flex items-start justify-between gap-3"><span className="text-lg font-medium tabular-nums">{backupTitle(backup.name)}</span><span className="text-muted-foreground shrink-0 text-xs">{formatBytes(backup.size)}</span></span>
-                    <span className="mt-3 flex flex-wrap gap-1.5 [&_[data-slot=badge]]:text-sm">{getBackupContents(backup).map(content => <Badge key={content} variant={CONTENT_VARIANTS[content]}>{CONTENT_LABELS[content]}</Badge>)}</span>
-                  </button>)}</div>
-                  <aside className="min-w-0">
-                  {backups.filter(backup => backup.name === selectedBackup?.name).map((backup) => {
-                    const contents = getBackupContents(backup)
-                    const isRestoring = pendingAction?.startsWith(`restore:${backup.name}:`) ?? false
-                    const isDeleting = pendingAction === `delete:${backup.name}`
-                    const isBusy = pendingAction !== null && !isRestoring && !isDeleting
-                    const isRestoreDisabled = isBusy || isDeleting || contents.length === 0
-
-                    return (
-                      <Card key={backup.name} size="sm" className="bg-input-background border-border border ring-0 data-[size=sm]:gap-2">
-                        <div className="space-y-3 px-5 pt-5">
-                          <div className="text-muted-foreground flex items-center justify-between gap-2 text-xs"><span>Выбранная копия</span><Badge variant="outline">{formatBytes(backup.size)}</Badge></div>
-                          {renamingName === backup.name ? (
-                            <div className="flex items-center gap-2">
-                              <input
-                                autoFocus
-                                className="bg-input-background flex h-8 min-w-0 flex-1 rounded-md border px-2 text-sm col-span-full"
-                                value={renameValue}
-                                onChange={(e) => setRenameValue(e.target.value)}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter') void submitRename(backup.name)
-                                  if (e.key === 'Escape') cancelRename()
-                                }}
-                                onBlur={() => void submitRename(backup.name)}
-                                disabled={pendingAction !== null}
-                              />
-                            </div>
-                          ) : (
-                            <div className="flex min-w-0 items-center gap-1">
-                              <span className="min-w-0 break-words text-lg font-medium tabular-nums">{backupTitle(backup.name)}</span>
-                              {renamingName !== backup.name && (
-                                <TooltipProvider delayDuration={400}>
-                                  <Tooltip>
-                                    <TooltipTrigger render={
-                                      <Button
-                                        variant="ghost"
-                                        size="icon"
-                                        className="text-muted-foreground hover:text-foreground -ml-1 size-6"
-                                        onClick={() => startRename(backup.name)}
-                                        disabled={pendingAction !== null}
-                                        aria-label={`Переименовать ${backup.name}`}
-                                      >
-                                        <IconPencil className="size-3.5" />
-                                      </Button>
-                                    } />
-                                    <TooltipContent>Переименовать</TooltipContent>
-                                  </Tooltip>
-                                </TooltipProvider>
-                              )}
-                            </div>
-                          )}
-                          <p className="text-muted-foreground text-sm">Создан: {backupDate(backup.mtime)} · время панели</p>
-                        </div>
-
-                        <CardContent className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap gap-1">
-                          {contents.length > 0 ? (
-                            contents.map((content) => (
-                              <ContentBadge key={content} content={content} files={backup.content?.[content] ?? []} />
-                            ))
-                          ) : (
-                            <Badge variant="outline">Контент не найден</Badge>
-                          )}
-                          </div>
-                          <div className="flex flex-wrap justify-end gap-1">
-                          <Button size="sm" variant="outline" disabled={pendingAction !== null} onClick={async () => {
-                            setPendingAction('download')
-                            try {
-                              const response = await fetch(`/api/backup/download?name=${encodeURIComponent(backup.name)}`)
-                              if (!response.ok) throw new Error('Не удалось скачать архив')
-                              const url = URL.createObjectURL(await response.blob()); const link = document.createElement('a'); link.href = url; link.download = backup.name; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000)
-                            } catch (error) { showToast(error instanceof Error ? error.message : 'Ошибка скачивания', 'error') }
-                            finally { setPendingAction(null) }
-                          }}>Скачать</Button>
-                          <ButtonGroup>
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={() => setConfirmAction({ type: 'restore', name: backup.name })}
-                              disabled={isRestoreDisabled}
-                            >
-                              {isRestoring ? <Spinner data-icon="inline-start" /> : <IconRestore />}
-                              Восстановить
-                            </Button>
-                            <DropdownMenu modal={false}>
-                              <DropdownMenuTrigger render={<Button variant="outline" size="sm" className="px-2" disabled={isRestoreDisabled || contents.length <= 1}><IconChevronDown /></Button>} />
-                              <DropdownMenuContent align="end" className="min-w-40">
-                                {contents.map((content) => (
-                                  <DropdownMenuItem
-                                    key={content}
-                                    onClick={() => setConfirmAction({ type: 'restore', name: backup.name, contents: [content] })}
-                                  >
-                                    {CONTENT_LABELS[content]}
-                                  </DropdownMenuItem>
-                                ))}
-                              </DropdownMenuContent>
-                            </DropdownMenu>
-                          </ButtonGroup>
-                          <Button
-                            variant="destructive"
-                            size="sm"
-                            onClick={() => setConfirmAction({ type: 'delete', name: backup.name })}
-                            disabled={isBusy || isRestoring}
-                          >
-                            {isDeleting ? <Spinner data-icon="inline-start" /> : <IconTrash data-icon="inline-start" />}
-                            Удалить
-                          </Button>
-                          </div>
-                        </CardContent>
-                      </Card>
-                    )
-                  })}
-                  </aside>
-                </div>
-              )}
-            </div>
-          </ScrollArea>
-
-      </UtilityPanel>
+      {embedded ? (
+        workbench
+      ) : (
+        <UtilityPanel
+          embedded={false}
+          open={open}
+          onOpenChange={onOpenChange}
+          title={
+            <>
+              <IconBox size={24} className="text-chart-2" /> Резервные копии
+            </>
+          }
+          description="Настройки панели, XKeen, Xray, Mihomo, CSQTT и WDTT Plus."
+        >
+          <ScrollArea className="min-h-0 flex-1">{workbench}</ScrollArea>
+        </UtilityPanel>
+      )}
 
       <AlertDialog open={!!confirmAction} onOpenChange={(next) => !next}>
         <AlertDialogContent

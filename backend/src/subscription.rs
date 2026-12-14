@@ -52,12 +52,22 @@ pub struct SubscriptionRequest {
     pub(crate) url: String,
     #[serde(default)]
     pub(crate) allow_lan: bool,
+    #[serde(default)]
+    pub(crate) hwid: String,
 }
 
 pub async fn preview_subscription(Json(req): Json<SubscriptionRequest>) -> Json<serde_json::Value> {
     download_subscription(req, "v2rayN/7.24.8").await
 }
-pub(crate) async fn download_subscription(req: SubscriptionRequest, agent: &str) -> Json<serde_json::Value> {
+pub(crate) async fn download_subscription(mut req: SubscriptionRequest, agent: &str) -> Json<serde_json::Value> {
+    if req.hwid.trim().is_empty() {
+        if let Some(saved) = crate::configs::read_xray_subscriptions().await.into_iter().find(|entry| entry.url.trim() == req.url.trim()) {
+            req.hwid = saved.hwid;
+        }
+    }
+    if req.hwid.len() > 256 || !req.hwid.bytes().all(|b| b.is_ascii_graphic() || b == b' ') {
+        return Json(json!({ "success": false, "error": "Некорректный HWID подписки" }));
+    }
     if req.url.len() > 2048 {
         return Json(json!({ "success": false, "error": "Ссылка подписки слишком длинная" }));
     }
@@ -107,7 +117,9 @@ pub(crate) async fn download_subscription(req: SubscriptionRequest, agent: &str)
         Ok(client) => client,
         Err(_) => return Json(json!({ "success": false, "error": "Не удалось подготовить загрузку" })),
     };
-    let mut response = match client.get(url).header("User-Agent", agent).send().await {
+    let mut request = client.get(url).header("User-Agent", agent);
+    if !req.hwid.trim().is_empty() { request = request.header("X-HWID", req.hwid.trim()); }
+    let mut response = match request.send().await {
         Ok(response) if response.status().is_success() => response,
         Ok(response) => return Json(json!({ "success": false, "error": format!("Сервер подписки вернул HTTP {}", response.status()) })),
         Err(_) => return Json(json!({ "success": false, "error": "Не удалось загрузить подписку" })),

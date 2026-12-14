@@ -41,7 +41,7 @@ async fn refresh(state: &AppState, requested: Option<&str>) -> Result<usize, Str
     if requested.is_some_and(|name| !providers.iter().any(|(key, _, _)| key == name)) { return Err("Подписка не найдена".into()); }
     for (name, url, path) in providers {
         if requested.is_some_and(|key| key != name) { continue; }
-        let response = subscription::download_subscription(SubscriptionRequest { url, allow_lan: true }, "Clash.Meta").await.0;
+        let response = subscription::download_subscription(SubscriptionRequest { url, allow_lan: true, hwid: String::new() }, "Clash.Meta").await.0;
         let Some(content) = response["content"].as_str() else { return Err(response["error"].as_str().unwrap_or("Не удалось загрузить подписку Mihomo").to_string()); };
         let Ok(documents) = YamlLoader::load_from_str(content) else { return Err("Сервер вернул некорректный YAML Mihomo".into()); };
         let Some(proxies) = documents.first().and_then(|doc| doc["proxies"].as_vec()) else { return Err("Сервер подписки не вернул список proxies для Mihomo".into()); };
@@ -72,8 +72,18 @@ async fn refresh(state: &AppState, requested: Option<&str>) -> Result<usize, Str
 
 pub fn start(state: AppState) {
     tokio::spawn(async move {
+        let mut elapsed = Duration::ZERO;
         loop {
-            tokio::time::sleep(Duration::from_secs(3600)).await;
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            let Some(interval) = crate::subscription_meta::auto_refresh_interval().await else {
+                elapsed = Duration::ZERO;
+                continue;
+            };
+            elapsed += Duration::from_secs(60);
+            if elapsed < interval {
+                continue;
+            }
+            elapsed = Duration::ZERO;
             match refresh(&state, None).await {
                 Ok(0) => {},
                 Ok(count) => log("INFO", format!("Кеш подписок Mihomo обновлён: {count}")),

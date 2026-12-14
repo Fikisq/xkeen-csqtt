@@ -8,7 +8,7 @@ import { Toast } from './components/ui/toast'
 import { apiCall, capitalize, clashFetch } from './lib/api'
 import { LazyBoundary, lazyLoad, useLazyMount } from './lib/loader'
 import { fetchClashProxies, getAppState, useAppActions, useModalContext, useSettings } from './lib/store'
-import { applyTheme, THEME_MEDIA_QUERY } from './lib/theme'
+import { applyFont, applyTheme, getStoredFont } from './lib/theme'
 import { linkProviderToVpn } from './lib/mihomoSubscription'
 import { isAwgInput, importAwg, addAwgProxy } from './lib/amneziaWg'
 import { type Config, type ThemeMode } from './lib/types'
@@ -32,13 +32,7 @@ const MihomoSubscriptionsModal = lazyLoad(() => import('./components/modals/Miho
 function useThemeMode(theme: ThemeMode) {
   useEffect(() => {
     applyTheme(theme)
-    if (theme !== 'auto') return
-
-    const media = window.matchMedia(THEME_MEDIA_QUERY)
-    const syncTheme = () => applyTheme('auto')
-
-    media.addEventListener('change', syncTheme)
-    return () => media.removeEventListener('change', syncTheme)
+    applyFont(getStoredFont())
   }, [theme])
 }
 

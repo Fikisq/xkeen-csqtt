@@ -2,7 +2,6 @@ import { SettingInfo } from '@/components/ui/setting-info'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Separator } from '@/components/ui/separator'
 import { Input } from '@/components/ui/input'
 import { IconCpu, IconX, IconLoader2, IconPencil, IconCheck } from '@tabler/icons-react'
 import { useEffect, useState } from 'react'
@@ -11,6 +10,7 @@ import { cn } from '@/lib/utils'
 import { useAppContext, useModalContext } from '../../lib/store'
 import { WdttPlusSettings } from './WdttPlusSettings'
 import { Nfqws2Settings } from './Nfqws2Settings'
+import { ProtocolName } from '@/components/configuration/ProtocolName'
 import { VK_AUTH_URL, tokenFromVkRedirect } from '@/lib/vkToken'
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter } from '@/components/ui/alert-dialog'
 
@@ -23,7 +23,7 @@ interface Props {
 
 const CORES = [
   { id: 'xray', label: 'Xray' },
-  { id: 'mihomo', label: 'Mihomo · экспериментально (AWG 3.1)' },
+  { id: 'mihomo', label: 'Mihomo' },
 ]
 
 interface CsqttProfile {
@@ -69,7 +69,7 @@ interface NfqwsStatus {
   blocking: Record<string, string>
 }
 
-export function CoreManageModal({ onSwitchCore, onOpenUpdate, onOpenSubscriptions, onRefreshStatus }: Props) {
+export function CoreManageModal({ onSwitchCore, onOpenUpdate, onRefreshStatus }: Props) {
   const { state, showToast } = useAppContext()
   const { modals, dispatch } = useModalContext()
   const { currentCore, coreVersions, availableCores, serviceStatus } = state
@@ -500,7 +500,7 @@ export function CoreManageModal({ onSwitchCore, onOpenUpdate, onOpenSubscription
   return (
     <>
     <Dialog open={modals.showCoreManageModal} onOpenChange={(open) => !open && closeCurrentView()}>
-      <DialogContent showCloseButton={!editingCsqtt && !editingWdtt && !editingNfqws} className={editingCsqtt ? 'flex! max-h-[95dvh] max-w-[min(96vw,960px)]! flex-col gap-2 overflow-hidden p-4! pb-0!' : editingWdtt ? 'flex! max-h-[95dvh] max-w-[min(96vw,900px)]! flex-col overflow-hidden pb-0!' : editingNfqws ? 'flex! max-h-[95dvh] max-w-[min(96vw,900px)]! flex-col gap-3 overflow-hidden p-4' : 'max-w-[min(96vw,760px)]!'}>
+      <DialogContent showCloseButton={!editingCsqtt && !editingWdtt && !editingNfqws} className={editingCsqtt ? 'flex! max-h-[95dvh] max-w-[min(96vw,960px)]! flex-col gap-2 overflow-hidden p-4! pb-0!' : editingWdtt ? 'flex! max-h-[95dvh] max-w-[min(96vw,900px)]! flex-col overflow-hidden pb-0!' : editingNfqws ? 'flex! max-h-[95dvh] max-w-[min(96vw,860px)]! flex-col gap-3 overflow-hidden p-4' : 'max-w-[min(96vw,760px)]!'}>
         {(editingCsqtt || editingWdtt || editingNfqws) && <Button variant="ghost" size="icon" className="text-ring hover:bg-muted! absolute top-4 right-4 transition-colors hover:text-foreground" aria-label="Вернуться к управлению ядром" onClick={closeCurrentView}><IconX className="size-6" /></Button>}
         <DialogHeader className="shrink-0">
           <DialogTitle className={`flex items-center gap-2 ${editingNfqws ? 'pr-8' : 'pb-3'}`}>
@@ -553,131 +553,143 @@ export function CoreManageModal({ onSwitchCore, onOpenUpdate, onOpenSubscription
           </div>}
           {csqttError && <p role="alert" className="text-sm text-red-500">{csqttError}</p>}
           </div><div className="bg-card relative z-10 -mx-4 flex shrink-0 justify-end gap-2 border-t px-4 py-3"><Button variant="outline" onClick={() => setEditingCsqtt(false)}>Назад</Button><Button disabled={savingCsqtt || !!csqttLink.trim() || !validCsqttNumbers || !csqttHost.trim() || !/^\d+$/.test(csqttPort) || Number(csqttPort) < 1 || Number(csqttPort) > 65535 || (csqttHashMode === 'manual' && !csqttHasManualHashes && !csqttManualHashes.trim())} onClick={saveCsqttSettings}>Сохранить</Button>{csqttRestartRequired && <Button disabled={savingCsqtt || !!csqttLink.trim() || csqttSrtpMode !== csqttSavedSrtpMode || JSON.stringify({ profiles: csqttProfiles, activeProfileId: csqttActiveProfileId }) !== csqttSavedProfileState || Number(csqttHashes) !== csqttSavedValues.hashes || Number(csqttWorkers) !== csqttSavedValues.workers || csqttPeer.trim() !== csqttSavedValues.peer || csqttHashMode !== csqttSavedValues.hashMode || csqttFingerprint !== csqttSavedValues.fingerprint || csqttObfs !== csqttSavedValues.obfs || csqttTurnTransport !== csqttSavedValues.turnTransport || csqttTurnSubnet !== csqttSavedValues.turnSubnet || csqttTurnIpLimit !== csqttSavedValues.turnIpLimit || csqttCustomTurnIps.trim() !== csqttSavedValues.customTurnIps || !!csqttPassword || !!csqttVkToken || !!csqttManualHashes} onClick={restartCsqtt}>Применить</Button>}</div>
-        </div> : <div className="space-y-4">
-          {CORES.map((core, i) => {
-            const isActive = currentCore === core.id
-            const isInstalled = availableCores.includes(core.id)
-            const version = coreVersions[core.id as keyof typeof coreVersions]
+        </div> : <div className="space-y-3">
+          <div className="space-y-1.5">
+            <div className="text-muted-foreground px-1 text-xs font-medium uppercase tracking-wide">Основные ядра</div>
+            <div className="space-y-1.5">
+              {CORES.map((core) => {
+                const isActive = currentCore === core.id
+                const isInstalled = availableCores.includes(core.id)
+                const version = coreVersions[core.id as keyof typeof coreVersions]
+                const corePill =
+                  core.id === 'xray'
+                    ? 'border-sky-500/35 bg-sky-500/15 text-sky-700 dark:text-sky-400'
+                    : 'border-violet-500/35 bg-violet-500/15 text-violet-700 dark:text-violet-300'
 
-            return (
-              <div key={core.id}>
-                {i > 0 && <Separator className="mb-4" />}
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <div className="flex items-center gap-3">
-                      <span className="text-sm font-medium">{core.label}</span>
+                return (
+                  <div
+                    key={core.id}
+                    className={cn(
+                      'flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2 transition-colors',
+                      isActive ? 'border-primary/40 bg-primary/5' : 'border-border/70 bg-input-background/40',
+                    )}
+                  >
+                    <div className="flex min-w-0 flex-wrap items-center gap-2">
+                      <span className={cn('rounded-md border px-2 py-0.5 text-xs font-semibold', corePill)}>
+                        {core.label}
+                      </span>
                       {isActive && (
-                        <Badge variant="outline" className="rounded-sm border-none bg-green-500/10 px-2 text-xs text-green-400">
-                          Активно
+                        <Badge variant="outline" className={serviceStatus === 'running' ? 'rounded-sm border-none bg-emerald-500/15 px-2 text-xs text-emerald-500' : 'rounded-sm border-none bg-amber-500/15 px-2 text-xs text-amber-400'}>
+                          {serviceStatus === 'running' ? 'Работает' : 'Остановлен'}
                         </Badge>
                       )}
                       {!isInstalled && (
-                        <Badge variant="outline" className="rounded-sm border-none bg-red-500/10 px-2 text-xs text-red-400">
+                        <Badge variant="outline" className="rounded-sm border-none bg-red-500/15 px-2 text-xs text-red-400">
                           Не установлено
                         </Badge>
                       )}
+                      {isInstalled && <span className="text-muted-foreground font-mono text-xs">{version || 'Установлено'}</span>}
                     </div>
-                    {isInstalled && <p className="text-muted-foreground mt-0.5 text-xs">{version || 'Установлено'}</p>}
+                    <div className="flex shrink-0 flex-nowrap items-center gap-1.5 whitespace-nowrap">
+                      {isInstalled && <Button variant="outline" size="sm" onClick={() => { close(); onOpenUpdate(core.id) }}>Обновить</Button>}
+                      {!isActive && isInstalled && (
+                        <Button
+                          size="sm"
+                          disabled={controlPending || serviceStatus === 'pending'}
+                          onClick={() => {
+                            close()
+                            onSwitchCore(core.id)
+                          }}
+                        >
+                          Переключить
+                        </Button>
+                      )}
+                      {isActive && <>
+                        {serviceStatus === 'running' ? <>
+                          <Button variant="outline" size="sm" disabled={controlPending} onClick={() => void controlService('hardRestart')}>Перезагрузить</Button>
+                          <Button variant="outline" size="sm" className="hover:border-destructive/50 hover:text-destructive" disabled={controlPending} onClick={() => void controlService('stop')}>Остановить</Button>
+                        </> : <Button size="sm" disabled={controlPending || serviceStatus === 'pending'} onClick={() => void controlService('start')}>Запустить</Button>}
+                      </>}
+                      {!isInstalled && <Button size="sm" onClick={() => { close(); onOpenUpdate(core.id) }}>Установить</Button>}
+                    </div>
                   </div>
+                )
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="text-muted-foreground px-1 text-xs font-medium uppercase tracking-wide">Дополнительные сервисы</div>
+            <div className="space-y-1.5">
+              <div className="border-border/70 bg-input-background/40 flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2">
+                <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    {isInstalled && <Button variant="outline" size="sm" onClick={() => { close(); onOpenSubscriptions(core.id) }}>Подписки</Button>}
-                    {!isActive && isInstalled && (
-                      <Button
-                        size="sm"
-                        disabled={controlPending || serviceStatus === 'pending'}
-                        onClick={() => {
-                          close()
-                          onSwitchCore(core.id)
-                        }}
-                      >
-                        Переключить
-                      </Button>
+                    <span className="text-sm font-semibold whitespace-nowrap"><ProtocolName name="CSQTT" /></span>
+                    {csqttStatus && (
+                      <Badge variant="outline" className={csqttStatus.ready ? 'rounded-sm border-none bg-emerald-500/15 px-2 text-xs text-emerald-500' : 'rounded-sm border-none bg-amber-500/15 px-2 text-xs text-amber-400'}>
+                        {csqttStatus.ready ? 'Работает' : csqttStatus.health?.state === 'restarting' ? 'Восстановление' : csqttStatus.running ? 'Проверка туннеля' : csqttStatus.installed ? 'Остановлен' : 'Не установлен'}
+                      </Badge>
                     )}
-                    {isActive && <>
-                      {serviceStatus === 'running' ? <>
-                        <Button variant="outline" size="sm" disabled={controlPending} onClick={() => void controlService('hardRestart')}>Перезапустить</Button>
-                        <Button variant="outline" size="sm" disabled={controlPending} onClick={() => void controlService('stop')}>Остановить</Button>
-                      </> : <Button variant="outline" size="sm" disabled={controlPending || serviceStatus === 'pending'} onClick={() => void controlService('start')}>Запустить</Button>}
-                    </>}
-                    {!isInstalled && <Button variant="outline" size="sm" onClick={() => { close(); onOpenUpdate(core.id) }}>Установить</Button>}
+                    <span className="text-muted-foreground font-mono text-xs">{csqttStatus?.clientVersion ? `v${csqttStatus.clientVersion}` : 'Сервис'}{csqttStatus?.interface ? ' · csqtt0' : ''}</span>
                   </div>
+                  {csqttStatus?.health && !csqttStatus.ready && <p className="text-muted-foreground mt-1 max-w-100 text-xs">{csqttStatus.health.message}{csqttStatus.health.failures > 0 ? ` · неудачных проверок: ${csqttStatus.health.failures}` : ''}{csqttStatus.health.retryAt ? ` · следующая попытка после ${new Date(csqttStatus.health.retryAt * 1000).toLocaleTimeString()}` : ''}</p>}
+                  {csqttStatus?.vkApiNotice && <p className="mt-1 max-w-100 text-xs text-amber-400">{csqttStatus.vkApiNotice}</p>}
+                  {csqttStatus?.vkAccountNotice && <p className="mt-1 max-w-100 text-xs text-amber-400">{csqttStatus.vkAccountNotice}</p>}
+                  {csqttStatus?.diagnostic && <p role="alert" className="mt-1 max-w-100 text-xs text-amber-400">{csqttStatus.diagnostic}</p>}
+                </div>
+                <div className="flex shrink-0 flex-nowrap items-center gap-1.5 whitespace-nowrap">
+                  <Button size="sm" variant="secondary" disabled={!csqttStatus?.installed} onClick={() => void openCsqttSettings()}>Настроить</Button>
+                  {csqttStatus?.installed && (csqttStatus.running ? <>
+                    <Button variant="outline" size="sm" disabled={controlPending} onClick={() => void controlCsqtt('restart')}>Перезагрузить</Button>
+                    <Button variant="outline" size="sm" disabled={controlPending} onClick={() => void controlCsqtt('stop')}>Остановить</Button>
+                  </> : <>
+                    <Button variant="outline" size="sm" disabled={controlPending || Boolean(csqttStatus.vkApiNotice)} onClick={() => void controlCsqtt('start')}>Запустить</Button>
+                    {csqttStatus.vkApiNotice && <Button variant="outline" size="sm" disabled={controlPending} onClick={() => void controlCsqtt('stop')}>Остановить</Button>}
+                  </>)}
+                  {csqttStatus && <Button variant="outline" size="sm" className={csqttStatus.installed ? 'hover:border-destructive/50 hover:text-destructive' : ''} disabled={controlPending} onClick={() => void manageAddon('csqtt', csqttStatus.installed ? 'remove' : 'install')}>{csqttStatus.installed ? 'Удалить' : 'Установить'}</Button>}
                 </div>
               </div>
-            )
-          })}
-          <Separator />
-          <div className="grid items-start gap-3 md:grid-cols-[minmax(0,1fr)_auto]">
-            <div className="min-w-0">
-              <div className="flex min-h-8 flex-wrap items-center gap-2">
-                <span className="text-sm font-medium">CSQTT</span>
-                {csqttStatus && (
-                  <Badge variant="outline" className={csqttStatus.ready ? 'rounded-sm border-none bg-green-500/10 px-2 text-xs text-green-400' : 'rounded-sm border-none bg-amber-500/10 px-2 text-xs text-amber-400'}>
-                    {csqttStatus.ready ? 'Туннель работает' : csqttStatus.health?.state === 'restarting' ? 'Восстановление' : csqttStatus.running ? 'Проверка туннеля' : csqttStatus.installed ? 'Остановлен' : 'Не установлен'}
-                  </Badge>
-                )}
-              </div>
-              <p className="text-muted-foreground mt-0.5 text-xs">Отдельный сервис{csqttStatus?.clientVersion ? ` · v${csqttStatus.clientVersion}` : ''}{csqttStatus?.interface ? ' · интерфейс csqtt0 доступен' : ''}</p>
-              {csqttStatus?.health && <p className="text-muted-foreground mt-1 max-w-100 text-xs">{csqttStatus.health.message}{csqttStatus.health.failures > 0 ? ` · неудачных проверок: ${csqttStatus.health.failures}` : ''}{csqttStatus.health.retryAt ? ` · следующая попытка после ${new Date(csqttStatus.health.retryAt * 1000).toLocaleTimeString()}` : ''}</p>}
-              {csqttStatus?.vkApiNotice && <p className="mt-1 max-w-100 text-xs text-amber-400">{csqttStatus.vkApiNotice}</p>}
-              {csqttStatus?.vkAccountNotice && <p className="mt-1 max-w-100 text-xs text-amber-400">{csqttStatus.vkAccountNotice}</p>}
-              {csqttStatus?.diagnostic && <p role="alert" className="mt-1 max-w-100 text-xs text-amber-400">{csqttStatus.diagnostic}</p>}
-            </div>
-            <div className="flex min-w-0 max-w-full flex-wrap justify-end gap-2 md:max-w-[34rem]">
-              <Button variant="outline" size="sm" disabled={!csqttStatus?.installed} onClick={() => void openCsqttSettings()}>Настроить</Button>
+              {csqttStatus?.captcha && <div className="space-y-2 rounded-md border border-amber-500 p-3"><p>VK запросил капчу.</p><a className="text-blue-400 underline" href={csqttStatus.captcha.redirect_uri} target="_blank" rel="noopener noreferrer">Открыть капчу VK</a><p className="text-muted-foreground text-xs">После ручного прохождения вставьте success_token из ответа captchaNotRobot.check (вкладка «Сеть» в инструментах браузера). Автоматическое получение результата из другой вкладки пока не поддерживается.</p><Input type="password" autoComplete="off" value={captchaResult} onChange={(event) => setCaptchaResult(event.target.value)} placeholder="Результат прохождения капчи" /><Button disabled={controlPending || !captchaResult.trim()} onClick={() => void submitCsqttCaptcha()}>Передать результат</Button></div>}
+              {csqttError && <p role="alert" className="text-sm text-red-500">{csqttError}</p>}
 
-              {csqttStatus?.installed && (csqttStatus.running ? <>
-                <Button variant="outline" size="sm" disabled={controlPending} onClick={() => void controlCsqtt('restart')}>Перезапустить</Button>
-                <Button variant="outline" size="sm" disabled={controlPending} onClick={() => void controlCsqtt('stop')}>Остановить</Button>
-              </> : <>
-                <Button variant="outline" size="sm" disabled={controlPending || Boolean(csqttStatus.vkApiNotice)} onClick={() => void controlCsqtt('start')}>Запустить</Button>
-                {csqttStatus.vkApiNotice && <Button variant="outline" size="sm" disabled={controlPending} onClick={() => void controlCsqtt('stop')}>Остановить</Button>}
-              </>)}
-              <Button variant="outline" size="sm" disabled={controlPending} onClick={() => void refreshCsqttStatus()}>Обновить статус</Button>
-              {csqttStatus && <Button variant="outline" size="sm" disabled={controlPending} onClick={() => void manageAddon('csqtt', csqttStatus.installed ? 'remove' : 'install')}>{csqttStatus.installed ? 'Удалить' : 'Установить'}</Button>}
-            </div>
-          </div>
-          {csqttStatus?.captcha && <div className="space-y-2 rounded-md border border-amber-500 p-3"><p>VK запросил капчу.</p><a className="text-blue-400 underline" href={csqttStatus.captcha.redirect_uri} target="_blank" rel="noopener noreferrer">Открыть капчу VK</a><p className="text-muted-foreground text-xs">После ручного прохождения вставьте success_token из ответа captchaNotRobot.check (вкладка «Сеть» в инструментах браузера). Автоматическое получение результата из другой вкладки пока не поддерживается.</p><Input type="password" autoComplete="off" value={captchaResult} onChange={(event) => setCaptchaResult(event.target.value)} placeholder="Результат прохождения капчи" /><Button disabled={controlPending || !captchaResult.trim()} onClick={() => void submitCsqttCaptcha()}>Передать результат</Button></div>}{csqttError && <p role="alert" className="text-sm text-red-500">{csqttError}</p>}
-          <Separator />
-          <div className="grid items-start gap-3 md:grid-cols-[minmax(0,1fr)_auto]">
-            <div className="min-w-0">
-              <div className="flex min-h-8 flex-wrap items-center gap-2">
-                <span className="text-sm font-medium">WDTT Plus</span>
-                {wdttStatus && <Badge variant="outline" className={wdttStatus.ready ? 'rounded-sm border-none bg-green-500/10 px-2 text-xs text-green-400' : 'rounded-sm border-none bg-amber-500/10 px-2 text-xs text-amber-400'}>{wdttStatus.ready ? 'Туннель отвечает' : wdttStatus.running ? 'Туннель не отвечает' : wdttStatus.installed ? 'Остановлен' : 'Не установлен'}</Badge>}
+              <div className="border-border/70 bg-input-background/40 flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-semibold whitespace-nowrap"><ProtocolName name="WDTT Plus" /></span>
+                    {wdttStatus && <Badge variant="outline" className={wdttStatus.ready ? 'rounded-sm border-none bg-emerald-500/15 px-2 text-xs text-emerald-500' : 'rounded-sm border-none bg-amber-500/15 px-2 text-xs text-amber-400'}>{wdttStatus.ready ? 'Работает' : wdttStatus.running ? 'Туннель не отвечает' : wdttStatus.installed ? 'Остановлен' : 'Не установлен'}</Badge>}
+                    <span className="text-muted-foreground font-mono text-xs">{wdttStatus?.clientVersion ?? 'v18'} · SOCKS5</span>
+                  </div>
+                  {!wdttStatus?.attached && <p className="text-muted-foreground mt-0.5 text-xs">Узел Xray не добавлен</p>}
+                </div>
+                <div className="flex shrink-0 flex-nowrap items-center gap-1.5 whitespace-nowrap">
+                  <Button size="sm" variant="secondary" disabled={!wdttStatus?.installed} onClick={() => setEditingWdtt(true)}>Настроить</Button>
+                  {wdttStatus?.installed && (wdttStatus.running ? <>
+                    <Button variant="outline" size="sm" disabled={controlPending} onClick={() => void controlWdtt('restart')}>Перезагрузить</Button>
+                    <Button variant="outline" size="sm" disabled={controlPending} onClick={() => void controlWdtt('stop')}>Остановить</Button>
+                  </> : <Button variant="outline" size="sm" disabled={controlPending} onClick={() => void controlWdtt('start')}>Запустить</Button>)}
+                  {wdttStatus?.ready && !wdttStatus.attached && <Button variant="outline" size="sm" disabled={controlPending} onClick={() => void attachWdttToXray()}>В Xray</Button>}
+                  {wdttStatus && <Button variant="outline" size="sm" className={wdttStatus.installed ? 'hover:border-destructive/50 hover:text-destructive' : ''} disabled={controlPending} onClick={() => void manageAddon('wdtt-plus', wdttStatus.installed ? 'remove' : 'install')}>{wdttStatus.installed ? 'Удалить' : 'Установить'}</Button>}
+                </div>
               </div>
-              <p className="text-muted-foreground mt-0.5 break-words text-xs">Экспериментальный · {wdttStatus?.clientVersion ?? 'v18'}</p>
-              <p className="text-muted-foreground mt-1 break-words text-xs">SOCKS5 с UDP · {wdttStatus?.attached ? 'узел Xray добавлен' : 'узел Xray не добавлен'}</p>
-            </div>
-            <div className="flex min-w-0 max-w-full flex-wrap justify-end gap-2 md:max-w-[34rem]">
-              <Button variant="outline" size="sm" disabled={!wdttStatus?.installed} onClick={() => setEditingWdtt(true)}>Настроить</Button>
-              {wdttStatus?.installed && (wdttStatus.running ? <>
-                <Button variant="outline" size="sm" disabled={controlPending} onClick={() => void controlWdtt('restart')}>Перезапустить</Button>
-                <Button variant="outline" size="sm" disabled={controlPending} onClick={() => void controlWdtt('stop')}>Остановить</Button>
-              </> : <Button variant="outline" size="sm" disabled={controlPending} onClick={() => void controlWdtt('start')}>Запустить</Button>)}
-              {wdttStatus?.ready && !wdttStatus.attached && <Button variant="outline" size="sm" disabled={controlPending} onClick={() => void attachWdttToXray()}>Добавить в Xray</Button>}
-              <Button variant="outline" size="sm" disabled={controlPending} onClick={() => void refreshWdttStatus()}>Обновить статус</Button>
-              {wdttStatus && <Button variant="outline" size="sm" disabled={controlPending} onClick={() => void manageAddon('wdtt-plus', wdttStatus.installed ? 'remove' : 'install')}>{wdttStatus.installed ? 'Удалить' : 'Установить'}</Button>}
-            </div>
-          </div>
-          {wdttError && <p role="alert" className="text-sm text-red-500">{wdttError}</p>}
-          <Separator />
-          <div className="grid items-start gap-3 md:grid-cols-[minmax(0,1fr)_auto]">
-            <div className="min-w-0">
-              <div className="flex min-h-8 flex-wrap items-center gap-2">
-                <span className="text-sm font-medium">nfqws2 · zapret2</span>
-                {nfqwsStatus && <Badge variant="outline" className={nfqwsStatus.running ? 'rounded-sm border-none bg-green-500/10 px-2 text-xs text-green-400' : 'rounded-sm border-none bg-yellow-500/10 px-2 text-xs text-yellow-400'}>{nfqwsStatus.running ? nfqwsStatus.mode === 'global' ? 'Активен' : 'Пробный режим' : nfqwsStatus.installed ? 'Остановлен' : 'Не установлен'}</Badge>}
-                {nfqwsStatus?.installed && <Badge variant="outline" title={`Последняя проверка активной стратегии: ${nfqwsStatus.lastCheck?.checkedAt ? new Date(nfqwsStatus.lastCheck.checkedAt).toLocaleString('ru-RU') : 'не выполнялась'}. Выбор в настройках применяется после сохранения.`} className={cn('rounded-sm px-2 text-xs', nfqwsResultColor)}>{nfqwsStatus.lastCheck ? `TCP ${nfqwsStatus.lastCheck.tcpSites ?? nfqwsStatus.lastCheck.results?.filter(item => item.protocol === 'tcp' && item.ok).length ?? 0}/${nfqwsStatus.lastCheck.siteCount || 3} · QUIC ${nfqwsStatus.lastCheck.http3Sites ?? nfqwsStatus.lastCheck.results?.filter(item => item.protocol === 'h3' && item.ok).length ?? 0}/${nfqwsStatus.lastCheck.requiredQuicSites ?? nfqwsStatus.lastCheck.siteCount ?? 3}` : `${nfqwsStatus.strategyMode === 'tcp' ? 'TCP' : 'TCP + QUIC'} · не проверено`}</Badge>}
-                {nfqwsStatus?.search?.running && <Badge variant="outline" className="rounded-sm border-sky-500/30 bg-sky-500/10 px-2 text-xs text-sky-400" title={`${nfqwsStatus.search.phase || 'Подготовка'} · проверено ${nfqwsStatus.search.completed || 0}${nfqwsStatus.search.total ? ` из ${nfqwsStatus.search.total}` : ''}`}><IconLoader2 className="mr-1 size-3 animate-spin" />Подбор стратегий · Списки</Badge>}
+              {wdttError && <p role="alert" className="text-sm text-red-500">{wdttError}</p>}
+
+              <div className="border-border/70 bg-input-background/40 flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2">
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  <span className="text-sm font-semibold whitespace-nowrap"><ProtocolName name="nfqws2 · zapret2" tag="nfqws-direct" /></span>
+                  {nfqwsStatus && <Badge variant="outline" className={nfqwsStatus.running ? 'rounded-sm border-none bg-emerald-500/15 px-2 text-xs text-emerald-500' : 'rounded-sm border-none bg-amber-500/15 px-2 text-xs text-amber-400'}>{nfqwsStatus.running ? nfqwsStatus.mode === 'global' ? 'Работает' : 'Пробный режим' : nfqwsStatus.installed ? 'Остановлен' : 'Не установлен'}</Badge>}
+                  {nfqwsStatus?.installed && <Badge variant="outline" title={`Последняя проверка активной стратегии: ${nfqwsStatus.lastCheck?.checkedAt ? new Date(nfqwsStatus.lastCheck.checkedAt).toLocaleString('ru-RU') : 'не выполнялась'}.`} className={cn('rounded-sm px-2 font-mono text-xs', nfqwsResultColor)}>{nfqwsStatus.lastCheck ? `TCP ${nfqwsStatus.lastCheck.tcpSites ?? nfqwsStatus.lastCheck.results?.filter(item => item.protocol === 'tcp' && item.ok).length ?? 0}/${nfqwsStatus.lastCheck.siteCount || 3} · QUIC ${nfqwsStatus.lastCheck.http3Sites ?? nfqwsStatus.lastCheck.results?.filter(item => item.protocol === 'h3' && item.ok).length ?? 0}/${nfqwsStatus.lastCheck.requiredQuicSites ?? nfqwsStatus.lastCheck.siteCount ?? 3}` : `${nfqwsStatus.strategyMode === 'tcp' ? 'TCP' : 'TCP + QUIC'} · не проверено`}</Badge>}
+                  {nfqwsStatus?.search?.running && <Badge variant="outline" className="rounded-sm border-sky-500/30 bg-sky-500/10 px-2 text-xs text-sky-400"><IconLoader2 className="mr-1 size-3 animate-spin" />Подбор</Badge>}
+                </div>
+                <div className="flex shrink-0 flex-nowrap items-center gap-1.5 whitespace-nowrap">
+                  {nfqwsStatus?.installed && <Button size="sm" variant="secondary" onClick={() => setEditingNfqws(true)}>Настроить</Button>}
+                  {nfqwsStatus?.installed && !nfqwsStatus.globalReady && <Button size="sm" variant="outline" disabled={controlPending} onClick={() => void attachNfqwsToXray()}>В Xray</Button>}
+                  {nfqwsStatus?.installed && <Button size="sm" variant="outline" disabled={controlPending} onClick={() => void controlNfqws(nfqwsStatus.running ? 'stop' : 'start')}>{nfqwsStatus.running ? 'Остановить' : 'Запустить'}</Button>}
+                  {nfqwsStatus && <Button size="sm" variant="outline" className={nfqwsStatus.installed ? 'hover:border-destructive/50 hover:text-destructive' : ''} disabled={controlPending} onClick={() => void manageAddon('nfqws2', nfqwsStatus.installed ? 'remove' : 'install')}>{nfqwsStatus.installed ? 'Удалить' : 'Установить'}</Button>}
+                </div>
               </div>
-            </div>
-            <div className="flex min-w-0 max-w-full flex-wrap justify-end gap-2 md:max-w-[34rem]">
-              {nfqwsStatus?.installed && <Button size="sm" variant="outline" onClick={() => setEditingNfqws(true)}>Настроить</Button>}
-              {nfqwsStatus?.installed && !nfqwsStatus.globalReady && <Button size="sm" variant="outline" disabled={controlPending} onClick={() => void attachNfqwsToXray()}>Подключить к Xray</Button>}
-              {nfqwsStatus?.installed && <Button size="sm" variant="outline" disabled={controlPending} onClick={() => void controlNfqws(nfqwsStatus.running ? 'stop' : 'start')}>{nfqwsStatus.running ? 'Остановить' : 'Запустить'}</Button>}
-              <Button size="sm" variant="outline" disabled={controlPending} onClick={() => void refreshNfqwsStatus()}>Обновить статус</Button>
-              {nfqwsStatus && <Button size="sm" variant="outline" disabled={controlPending} onClick={() => void manageAddon('nfqws2', nfqwsStatus.installed ? 'remove' : 'install')}>{nfqwsStatus.installed ? 'Удалить' : 'Установить'}</Button>}
+              {nfqwsError && <p role="alert" className="text-sm text-red-500">{nfqwsError}</p>}
             </div>
           </div>
-          {nfqwsError && <p role="alert" className="text-sm text-red-500">{nfqwsError}</p>}
         </div>}
       </DialogContent>
     </Dialog>

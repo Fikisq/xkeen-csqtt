@@ -21,6 +21,9 @@ pub fn start() {
             timer.tick().await;
             let result = tokio::task::spawn_blocking(|| {
                 for (label, path) in log_sources::sources() {
+                    if label == log_sources::WATCH_LOG {
+                        continue;
+                    }
                     match limit_log(&path, label) {
                         Err(error) if error.kind() != std::io::ErrorKind::NotFound =>
                             log("WARN", format!("Не удалось ограничить {label}: {error}")),

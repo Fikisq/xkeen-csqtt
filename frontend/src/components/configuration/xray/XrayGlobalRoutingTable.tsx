@@ -1,6 +1,7 @@
 import { replaceRemovedNode } from '@/lib/xraySubscriptionNodes'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { IconBolt } from '@tabler/icons-react'
+import { apiCall } from '@/lib/api'
 import { parse as parseJsonc } from 'jsonc-parser'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -81,6 +82,29 @@ export function XrayGlobalRoutingTable({ content, onChange, onDeviceChange, onEr
   const [addIpOpen, setAddIpOpen] = useState(false)
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false)
   const [pickerOpen, setPickerOpen] = useState(false)
+  const [autoSwitchInfo, setAutoSwitchInfo] = useState<{ enabled: boolean; target: string; fallbackActive: boolean } | null>(null)
+  useEffect(() => {
+    let live = true
+    const load = () => {
+      void apiCall<{ success?: boolean; settings?: { enabled?: boolean; target?: string }; fallbackActive?: boolean }>('GET', 'autoswitch', undefined, { timeoutMs: 5000 })
+        .then((res) => {
+          if (live && res?.success && res.settings) {
+            setAutoSwitchInfo({
+              enabled: Boolean(res.settings.enabled),
+              target: res.settings.target === 'wdtt-plus' ? 'WDTT Plus' : 'CSQTT',
+              fallbackActive: Boolean(res.fallbackActive),
+            })
+          }
+        })
+        .catch(() => {})
+    }
+    load()
+    const timer = setInterval(load, 15000)
+    return () => {
+      live = false
+      clearInterval(timer)
+    }
+  }, [])
   const [selection, setSelection] = useState<{ scope: string; ids: string[] }>({ scope: '', ids: [] })
   const [bulkApplying, setBulkApplying] = useState(false)
   const bulkLock = useRef(false)
@@ -99,6 +123,7 @@ export function XrayGlobalRoutingTable({ content, onChange, onDeviceChange, onEr
   const [testingAll, setTestingAll] = useState(false)
   const automaticPingStarted = useRef(false)
   const [draggedProtocol, setDraggedProtocol] = useState<string | null>(null)
+  const [dragOverProtocol, setDragOverProtocol] = useState<string | null>(null)
   const [protocolOrder, setProtocolOrder] = useState<string[]>(() => {
     try {
       const saved = JSON.parse(window.localStorage.getItem(PROTOCOL_ORDER_KEY) ?? '[]')
@@ -141,7 +166,7 @@ export function XrayGlobalRoutingTable({ content, onChange, onDeviceChange, onEr
   const destinations = [...outbounds, ...balancers.filter(tag => tag !== 'auto-vless').map(tag => ({ tag: `@balancer:${tag}`, protocol: 'balancer', label: `Автовыбор: ${tag}` })), { tag: '@bypass', protocol: 'freedom', label: '🔓 Полный обход без VPN' }]
   const protocolCards = outbounds.filter(out => !out.removed && ['vless', 'hysteria', 'hysteria2', 'tuic', 'freedom', 'socks'].includes(out.protocol.toLowerCase()) && out.tag !== 'block' && !out.tag.startsWith('proxy-'))
     .sort((a, b) => {
-      const rank = (tag: string) => tag === 'direct' ? 0 : tag === 'nfqws-direct' ? 1 : tag === 'csqtt' ? 3 : tag === 'wdtt-plus' ? 4 : 2
+      const rank = (tag: string) => tag === 'direct' ? 0 : tag === 'csqtt' ? 2 : tag === 'wdtt-plus' ? 3 : tag === 'nfqws-direct' ? 4 : 1
       return rank(a.tag) - rank(b.tag)
     })
   const orderedCards = protocolOrder.length
@@ -212,8 +237,26 @@ export function XrayGlobalRoutingTable({ content, onChange, onDeviceChange, onEr
       return
     }
     run(current => {
-    const changed = updateGlobalRules(current, 'VPN', tag)
-    return tag === '@bypass' ? placeBypassFirst(changed) : changed
+      if (tag === '@bypass') {
+        const changed = updateGlobalRules(current, 'VPN', tag)
+        return placeBypassFirst(changed)
+      }
+      const index = current.findIndex(rule => baseRuleTag(rule) === 'VPN')
+      if (index < 0) throw new Error('Общее правило VPN не найдено')
+      const target = tag.startsWith('@balancer:')
+        ? { balancerTag: tag.slice(10) }
+        : { outboundTag: tag }
+      return current.map((rule, i) =>
+        i === index
+          ? {
+              ...rule,
+              ruleTag: tag === 'direct' ? 'VPN|split' : 'VPN',
+              outboundTag: undefined,
+              balancerTag: undefined,
+              ...target,
+            }
+          : rule
+      )
     })
   }
 
@@ -319,12 +362,14 @@ export function XrayGlobalRoutingTable({ content, onChange, onDeviceChange, onEr
 
   return <div className="space-y-5 p-3">
     <div className="grid gap-4 lg:grid-cols-[210px_minmax(0,1fr)]">
-    <DeviceSidebar devices={deviceTabs} selected={deviceIp} onSelect={ip => { setSelection({ scope: ip, ids: [] }); setDeviceIp(ip) }} onAdd={() => setAddIpOpen(true)} onDiagnostics={() => setDiagnosticsOpen(true)} onRemove={ip => {
-      if (!window.confirm(`Удалить отдельные правила ${ip}?`)) return
-      if (devices.includes(ip)) void onDeviceChange(ip, current => current.filter(rule => !baseRuleTag(rule).replace(/^disabled:/, '').startsWith(`device:${ip}:`)))
-      setPendingIps(current => current.filter(item => item !== ip))
-      if (deviceIp === ip) { setSelection({ scope: '', ids: [] }); setDeviceIp('') }
-    }} />
+    <div className="lg:sticky lg:top-3 lg:self-start">
+      <DeviceSidebar devices={deviceTabs} selected={deviceIp} onSelect={ip => { setSelection({ scope: ip, ids: [] }); setDeviceIp(ip) }} onAdd={() => setAddIpOpen(true)} onDiagnostics={() => setDiagnosticsOpen(true)} onRemove={ip => {
+        if (!window.confirm(`Удалить отдельные правила ${ip}?`)) return
+        if (devices.includes(ip)) void onDeviceChange(ip, current => current.filter(rule => !baseRuleTag(rule).replace(/^disabled:/, '').startsWith(`device:${ip}:`)))
+        setPendingIps(current => current.filter(item => item !== ip))
+        if (deviceIp === ip) { setSelection({ scope: '', ids: [] }); setDeviceIp('') }
+      }} />
+    </div>
     <div className="protocol-container min-w-0 space-y-4">
     <ConnectionDiagnostics open={diagnosticsOpen} onOpenChange={setDiagnosticsOpen} devices={deviceTabs} selectedDevice={deviceIp} titles={Object.fromEntries(outbounds.map(out => [out.tag, out.label]))} />
     <ConnectionPicker open={pickerOpen} onOpenChange={setPickerOpen} connections={orderedCards.map(out => ({tag: out.tag, label: out.label, details: outboundTransport((parsed.outbounds as any[]).find(raw => raw.tag === out.tag))}))} shown={visibleCards.map(out => out.tag)} limit={cardLimit} activeTag={activeProtocol} onToggle={toggleCard} latencies={latencies} pingPending={pingPending} ping={ping} />
@@ -337,16 +382,114 @@ export function XrayGlobalRoutingTable({ content, onChange, onDeviceChange, onEr
         <DialogFooter><Button disabled={!validDeviceIp(newIp) || deviceTabs.includes(newIp.trim())} onClick={addDeviceTab}>Добавить</Button></DialogFooter>
       </DialogContent>
     </Dialog>
-    <section className="border-border bg-input-background space-y-3 rounded-xl border p-3">
-      <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-base font-semibold">Протоколы</h3>{selectedRuleIds.length > 0 && <span className="text-primary text-sm">Для выбранных правил: {selectedRuleIds.length}</span>}<div className="ml-auto flex items-center gap-2"><Button size="sm" variant="outline" onClick={() => setPickerOpen(true)}>Все подключения ({orderedCards.length})</Button><Button size="sm" variant="outline" disabled={testingAll || pingPending !== null} onClick={() => void pingAll()}><IconBolt size={16} /> {testingAll ? 'Проверка…' : 'Пинг'}</Button></div></div>
-      <div ref={gridRef} className="protocol-grid">
-        {visibleCards.map(out => <div key={out.tag} draggable onDragStart={event => { event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', out.tag); setDraggedProtocol(out.tag) }} onDragOver={event => { if (draggedProtocol) { event.preventDefault(); event.dataTransfer.dropEffect = 'move' } }} onDrop={event => { event.preventDefault(); if (draggedProtocol) moveProtocol(draggedProtocol, out.tag); setDraggedProtocol(null) }} onDragEnd={() => setDraggedProtocol(null)} title="Перетащите карточку, чтобы изменить порядок в браузере" className={cn('relative cursor-grab rounded-md border text-ui transition-colors active:cursor-grabbing', draggedProtocol === out.tag && 'opacity-60', activeProtocol === out.tag && !isFullBypass(selectedVpn) ? 'border-blue-400 bg-blue-500/20' : 'border-ring/40 hover:border-blue-400 hover:bg-blue-500/10')}>
-          <button type="button" disabled={bulkApplying} className="flex h-full min-w-0 w-full flex-col gap-1 px-3 py-1.5 text-left disabled:cursor-wait disabled:opacity-60" aria-pressed={activeProtocol === out.tag && !isFullBypass(selectedVpn)} onClick={() => chooseVpn(out.tag)}>
-            <span title={out.label} className="line-clamp-2 h-10 shrink-0 w-full min-w-0 break-words pr-16 font-medium leading-5"><ProtocolName name={out.label} tag={out.tag} /></span>
-            <span className="line-clamp-1 shrink-0 w-full break-words leading-5"><ProtocolDetails outbound={(parsed.outbounds as any[]).find(raw => raw.tag === out.tag)} /></span>
-          </button>
-          <button type="button" className={cn('absolute right-2 top-1.5 w-16 rounded p-1 text-xs font-normal tabular-nums hover:bg-blue-500/20', latencyTone(latencies[out.tag]?.ms, latencies[out.tag]?.error))} disabled={testingAll || pingPending !== null} onClick={() => void ping(out.tag)} title={latencies[out.tag]?.error || 'Проверить соединение через узел'} aria-label={`Пинг ${out.label}`}>{pingPending === out.tag ? '…' : latencies[out.tag]?.ms !== undefined ? `${latencies[out.tag].ms} мс` : latencies[out.tag]?.error ? '✕' : <IconBolt size={17} />}</button>
-        </div>)}
+    <section className="protocols">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <h3 className="text-base font-semibold">Протоколы</h3>
+          {autoSwitchInfo && (
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new CustomEvent('xkeen-open-panel', { detail: 'autoswitch' }))}
+              title="Открыть настройки автопереключения"
+              className={cn(
+                'inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors',
+                !autoSwitchInfo.enabled
+                  ? 'border-border/70 bg-input-background/60 text-muted-foreground hover:text-foreground'
+                  : autoSwitchInfo.fallbackActive
+                    ? 'border-amber-500/40 bg-amber-500/15 text-amber-400 hover:bg-amber-500/20'
+                    : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-500 hover:bg-emerald-500/15',
+              )}
+            >
+              <span className="size-1.5 shrink-0 rounded-full bg-current" />
+              {!autoSwitchInfo.enabled ? (
+                <span>Автопереключение: выкл</span>
+              ) : autoSwitchInfo.fallbackActive ? (
+                <span className="inline-flex items-center gap-1">
+                  Автопереключение активно · <ProtocolName name={autoSwitchInfo.target} />
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1">
+                  Автопереключение → <ProtocolName name={autoSwitchInfo.target} /> · ожидание
+                </span>
+              )}
+            </button>
+          )}
+        </div>
+        {selectedRuleIds.length > 0 && <span className="text-primary text-sm">Для выбранных правил: {selectedRuleIds.length}</span>}
+        <div className="ml-auto flex items-center gap-2"><Button size="sm" variant="outline" onClick={() => setPickerOpen(true)}>Все подключения ({orderedCards.length})</Button><Button size="sm" variant="outline" disabled={testingAll || pingPending !== null} onClick={() => void pingAll()}><IconBolt size={16} /> {testingAll ? 'Проверка…' : 'Пинг'}</Button></div>
+      </div>
+      <div ref={gridRef} className="protocol-grid mt-3">
+        {visibleCards.map(out => (
+          <div
+            key={out.tag}
+            draggable
+            onDragStart={event => {
+              event.dataTransfer.effectAllowed = 'move'
+              event.dataTransfer.setData('text/plain', out.tag)
+              setDraggedProtocol(out.tag)
+            }}
+            onDragOver={event => {
+              if (draggedProtocol && draggedProtocol !== out.tag) {
+                event.preventDefault()
+                event.dataTransfer.dropEffect = 'move'
+                if (dragOverProtocol !== out.tag) setDragOverProtocol(out.tag)
+              }
+            }}
+            onDragLeave={() => {
+              if (dragOverProtocol === out.tag) setDragOverProtocol(null)
+            }}
+            onDrop={event => {
+              event.preventDefault()
+              const src = draggedProtocol || event.dataTransfer.getData('text/plain')
+              if (src && src !== out.tag) moveProtocol(src, out.tag)
+              setDraggedProtocol(null)
+              setDragOverProtocol(null)
+            }}
+            onDragEnd={() => {
+              setDraggedProtocol(null)
+              setDragOverProtocol(null)
+            }}
+            title="Нажмите для выбора или перетащите, чтобы изменить порядок"
+            className={cn(
+              'relative cursor-grab select-none rounded-md border text-ui transition-all active:cursor-grabbing',
+              draggedProtocol === out.tag && 'opacity-50',
+              dragOverProtocol === out.tag && 'ring-2 ring-primary border-primary',
+              activeProtocol === out.tag && !isFullBypass(selectedVpn)
+                ? 'border-blue-400 bg-blue-500/20'
+                : 'border-ring/40 hover:border-blue-400 hover:bg-blue-500/10',
+            )}
+          >
+            <div
+              role="button"
+              tabIndex={bulkApplying ? -1 : 0}
+              aria-disabled={bulkApplying}
+              aria-pressed={activeProtocol === out.tag && !isFullBypass(selectedVpn)}
+              onClick={() => { if (!bulkApplying) chooseVpn(out.tag) }}
+              onKeyDown={(event) => {
+                if (!bulkApplying && (event.key === 'Enter' || event.key === ' ')) {
+                  event.preventDefault()
+                  chooseVpn(out.tag)
+                }
+              }}
+              className={cn('flex h-full min-w-0 w-full flex-col gap-1 px-3 py-1.5 text-left', bulkApplying && 'cursor-wait opacity-60')}
+            >
+              <span title={out.label} className="line-clamp-2 h-10 shrink-0 w-full min-w-0 break-words pr-16 font-medium leading-5"><ProtocolName name={out.label} tag={out.tag} /></span>
+              <span className="line-clamp-1 shrink-0 w-full break-words leading-5"><ProtocolDetails outbound={(parsed.outbounds as any[]).find(raw => raw.tag === out.tag)} /></span>
+            </div>
+            <button
+              type="button"
+              draggable={false}
+              onMouseDown={(e) => e.stopPropagation()}
+              className={cn('absolute right-2 top-1.5 w-16 cursor-pointer rounded p-1 text-xs font-normal tabular-nums hover:bg-blue-500/20', latencyTone(latencies[out.tag]?.ms, latencies[out.tag]?.error))}
+              disabled={testingAll || pingPending !== null}
+              onClick={(e) => { e.stopPropagation(); void ping(out.tag) }}
+              title={latencies[out.tag]?.error || 'Проверить соединение через узел'}
+              aria-label={`Пинг ${out.label}`}
+            >
+              {pingPending === out.tag ? '…' : latencies[out.tag]?.ms !== undefined ? `${latencies[out.tag].ms} мс` : latencies[out.tag]?.error ? '✕' : <IconBolt size={17} />}
+            </button>
+          </div>
+        ))}
       </div>
     </section>
     {deviceIp ? <XrayDeviceRoutingTable key={deviceIp} deviceIp={deviceIp} content={content} onReplaceOutbound={replaceOutbound} onChange={change => onDeviceChange(deviceIp, change)} onError={onError} utilities={utilities} onImportFile={importRules} onExportRules={exportRules} selectedRuleIds={selectedRuleIds} onSelectionChange={selectRules} onApplyOutbound={applySelectedOutbound} bulkApplying={bulkApplying} /> : <>

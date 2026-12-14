@@ -11,8 +11,20 @@ import type { WsMessage } from '../../lib/websocket'
 import { useWebSocket } from '../../lib/websocket'
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from '../ui/input-group'
 
+const WATCH_LOG = 'russia-vpn-watch.log'
 const LOG_FILES = ['access.log', 'error.log', 'mihomo.log', 'csqtt.log', 'wdtt-plus.log', 'nfqws2.log']
 const MAX_LINES = 1000
+
+function formatLogLines(lines: string[]): string {
+  return lines
+    .map((line) => {
+      const trimmed = line.trim()
+      if (!trimmed) return ''
+      if (/^<div[\s>]/i.test(trimmed)) return trimmed
+      return `<div class="log-line">${trimmed}</div>`
+    })
+    .join('')
+}
 
 export function LogPanel({ inDialog = false, initialFile = 'access.log' }: { inDialog?: boolean; initialFile?: string } = {}) {
   const timezone = useSettings((s) => s.timezone)
@@ -66,7 +78,7 @@ export function LogPanel({ inDialog = false, initialFile = 'access.log' }: { inD
     const hasLines = capped.length > 0
 
     setIsEmpty(!hasLines)
-    el.innerHTML = hasLines ? capped.join('') : ''
+    el.innerHTML = hasLines ? formatLogLines(capped) : ''
 
     if (hasLines && autoScrollRef.current) {
       el.scrollTop = el.scrollHeight
@@ -81,7 +93,7 @@ export function LogPanel({ inDialog = false, initialFile = 'access.log' }: { inD
 
       setIsEmpty(false)
       linesRef.current.push(...newLines)
-      el.insertAdjacentHTML('beforeend', newLines.join(''))
+      el.insertAdjacentHTML('beforeend', formatLogLines(newLines))
 
       if (autoScrollRef.current) {
         trimToCap()
@@ -352,10 +364,10 @@ export function LogPanel({ inDialog = false, initialFile = 'access.log' }: { inD
                 </SelectContent>
               </Select>
               <div className="ml-auto flex items-center gap-1.5 sm:ml-0">
-                <Tooltip>
+                {currentFile !== WATCH_LOG && <Tooltip>
                   <TooltipTrigger render={<Button variant="outline" size="icon" className="hover:text-destructive" onClick={() => ws.clearLog()}><IconTrash /></Button>} />
                   <TooltipContent>Очистить лог</TooltipContent>
-                </Tooltip>
+                </Tooltip>}
                 {!inDialog && <Tooltip>
                   <TooltipTrigger render={
                     <Button variant="outline" size="icon" onClick={toggleFullscreen}>

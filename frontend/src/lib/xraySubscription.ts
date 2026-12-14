@@ -1,3 +1,4 @@
+import { jsonSubscriptionNodes, subscriptionNotice } from './xraySubscriptionJson'
 import { mergeSubscriptionNodes } from './xraySubscriptionNodes'
 import defaultRoutes from '../../../backend/src/routing-template.json'
 type XrayOutbound = import('./xraySubscriptionNodes').SubscriptionNode
@@ -73,9 +74,11 @@ export function subscriptionUris(content: string): string[] {
     }
   }
   const uris = text.split(/\r?\n/).map((line) => line.trim()).filter((line) => /^(vless|vmess|trojan|ss|hysteria2|hy2):\/\//i.test(line))
+  const usable = uris.filter(uri => !subscriptionNotice(uri))
+  if (!usable.length) throw new Error('Источник вернул служебные заглушки. Проверьте HWID и совместимость подписки')
   if (uris.length === 0) throw new Error('В подписке не найдены поддерживаемые узлы')
   if (uris.length > MAX_NODES) throw new Error(`В подписке больше ${MAX_NODES} узлов`)
-  return uris
+  return usable
 }
 
 function starterConfig(outbounds: XrayOutbound[]): XrayConfig {
@@ -102,8 +105,9 @@ function starterConfig(outbounds: XrayOutbound[]): XrayConfig {
 export function xrayConfigFromSubscription(content: string, existingContent = '', id = 'legacy'): { json: string; count: number } {
   const parser = (window as any).generateConfigForCore as ((uri: string, core: string, existing: string) => { content: string; type: string }) | undefined
   if (!parser) throw new Error('Парсер подключений не загружен')
-  const uris = subscriptionUris(content)
-  const outbounds: XrayOutbound[] = uris.map((uri, index) => {
+  const isJson = /^[\[{]/.test(content.trimStart())
+  const uris = isJson ? [] : subscriptionUris(content)
+  const outbounds: XrayOutbound[] = isJson ? jsonSubscriptionNodes(content) : uris.map((uri, index) => {
     const parsed = parser(uri, 'xray', '')
     if (parsed.type !== 'outbound') throw new Error(`Узел ${index + 1} не является Xray outbound`)
     const outbound = JSON.parse(parsed.content) as XrayOutbound

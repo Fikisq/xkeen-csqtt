@@ -21,13 +21,16 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/comp
 import {
   IconCheck,
   IconCode,
+  IconCpu,
   IconDeviceFloppy,
   IconDotsFilled,
+  IconDownload,
   IconExternalLinkFilled,
   IconFilePlus,
   IconFileText,
   IconPencil,
   IconRefresh,
+  IconTerminal2,
   IconTrash,
   IconX,
 } from '@tabler/icons-react'
@@ -51,6 +54,10 @@ import type { CodeMirrorRef } from './CodeMirror'
 const ConnectionsPanel = lazyLoad(() => import('./mihomo/Connections'), 'ConnectionsPanel')
 const GeoFilesPanel = lazyLoad(() => import('../modals/GeoScan'), 'GeoScanModal')
 const AutoSwitchPanel = lazyLoad(() => import('./AutoSwitchPanel'), 'AutoSwitchPanel')
+const UnifiedSubscriptions = lazyLoad(() => import('../modals/XraySubscriptions'), 'UnifiedSubscriptions')
+const PanelSettingsView = lazyLoad(() => import('../modals/Settings'), 'SettingsModal')
+const PanelReleases = lazyLoad(() => import('../modals/PanelReleases'), 'PanelReleases')
+const EntwareTerminal = lazyLoad(() => import('../modals/EntwareTerminal'), 'EntwareTerminal')
 const BackupsModal = lazyLoad(() => import('../modals/Backups'), 'BackupsModal')
 const SelectorsPanel = lazyLoad(() => import('./mihomo/Selectors'), 'SelectorsPanel')
 const XrayGlobalRoutingTable = lazyLoad(() => import('./xray/XrayGlobalRoutingTable'), 'XrayGlobalRoutingTable')
@@ -271,7 +278,10 @@ function ConfigTab({ config, currentCore, showToast, onRefreshConfigs, withConte
 
 export function ConfigPanel({ onOpenTemplate, onRefreshConfigs, editorRef, configActionsRef }: Props) {
   const { state, dispatch, showToast } = useAppContext({ includeConfigs: true })
-  const { configs, isConfigsLoading, currentCore, serviceStatus, clashApiPort, clashApiSecret, clashApiUnix } = state
+  const { dispatch: dispatchModal } = useModalContext()
+  const { configs, isConfigsLoading, currentCore, coreVersions, version, isOutdatedCore, serviceStatus, clashApiPort, clashApiSecret, clashApiUnix } = state
+  const [panelReleasesOpen, setPanelReleasesOpen] = useState(false)
+  const [terminalOpen, setTerminalOpen] = useState(false)
 
   const isRunning = serviceStatus === 'running'
   const isPending = serviceStatus === 'pending'
@@ -290,8 +300,21 @@ export function ConfigPanel({ onOpenTemplate, onRefreshConfigs, editorRef, confi
 
   const [, setIsEditorMounted] = useState(false)
 
-  const [activePanel, setActivePanel] = useState<'selectors' | 'connections' | 'config' | 'backups' | 'geofiles' | 'autoswitch'>('selectors')
-  const [mountedPanels, setMountedPanels] = useState<Set<string>>(() => new Set(['selectors']))
+  type PanelId = 'selectors' | 'connections' | 'subscriptions' | 'config' | 'backups' | 'geofiles' | 'autoswitch' | 'panel'
+  const VALID_PANELS: PanelId[] = ['selectors', 'connections', 'subscriptions', 'config', 'backups', 'geofiles', 'autoswitch', 'panel']
+  const readInitialPanel = (): PanelId => {
+    if (typeof window !== 'undefined') {
+      const hash = window.location.hash.replace(/^#/, '') as PanelId
+      if (VALID_PANELS.includes(hash)) return hash
+      const saved = localStorage.getItem('xkeen-active-panel') as PanelId | null
+      if (saved && VALID_PANELS.includes(saved)) return saved
+    }
+    return 'selectors'
+  }
+
+  const [activePanel, setActivePanel] = useState<PanelId>(readInitialPanel)
+  const [mountedPanels, setMountedPanels] = useState<Set<string>>(() => new Set([readInitialPanel()]))
+  const prevCoreRef = useRef<string>(currentCore)
   const [mode, setMode] = useState<ClashMode>('rule')
   const [routingDraft, setRoutingDraft] = useState<{ file: string; base: string; content: string; preserveOrder?: boolean } | null>(null)
   const [routingSaving, setRoutingSaving] = useState(false)
@@ -307,11 +330,26 @@ export function ConfigPanel({ onOpenTemplate, onRefreshConfigs, editorRef, confi
     return () => window.removeEventListener('beforeunload', warn)
   }, [routingDraft, routingAutoSaving])
   const navigationTabClass = 'h-ui-control flex-none rounded-lg border-transparent bg-transparent px-3 py-2 text-sm font-semibold md:text-[17px] text-muted-foreground hover:bg-muted/50 hover:text-foreground data-[state=active]:border-transparent! data-[state=active]:bg-primary! data-[state=active]:text-primary-foreground! data-[state=active]:shadow-sm after:hidden'
-  const currentPanel = activePanel === 'backups' || activePanel === 'geofiles' || activePanel === 'autoswitch' ? activePanel : isRunning ? currentCore === 'xray' && activePanel === 'connections' ? 'selectors' : activePanel : 'config'
+  const currentPanel = activePanel === 'backups' || activePanel === 'geofiles' || activePanel === 'autoswitch' || activePanel === 'panel' || activePanel === 'subscriptions' ? activePanel : isRunning ? currentCore === 'xray' && activePanel === 'connections' ? 'selectors' : activePanel : 'config'
 
   useEffect(() => {
-    setActivePanel('selectors')
-    setMountedPanels(new Set(['selectors']))
+    try {
+      localStorage.setItem('xkeen-active-panel', activePanel)
+      if (window.location.hash !== `#${activePanel}`) {
+        window.history.replaceState(null, '', `#${activePanel}`)
+      }
+    } catch {
+      // ignore storage/history errors
+    }
+  }, [activePanel])
+
+  useEffect(() => {
+    const prev = prevCoreRef.current
+    prevCoreRef.current = currentCore
+    if (prev && currentCore && prev !== currentCore) {
+      setActivePanel('selectors')
+      setMountedPanels(new Set(['selectors']))
+    }
   }, [currentCore])
 
   const configsRef = useRef(configs)
@@ -922,6 +960,16 @@ export function ConfigPanel({ onOpenTemplate, onRefreshConfigs, editorRef, confi
   }
 
   const isMihomo = currentCore === 'mihomo' && (!!activeClashApiPort || !!activeClashApiUnix)
+  useEffect(() => {
+    const onOpenPanel = (event: Event) => {
+      const panel = (event as CustomEvent<typeof activePanel>).detail
+      if (!panel) return
+      setActivePanel(panel)
+      setMountedPanels((prev) => (prev.has(panel) ? prev : new Set([...prev, panel])))
+    }
+    window.addEventListener('xkeen-open-panel', onOpenPanel)
+    return () => window.removeEventListener('xkeen-open-panel', onOpenPanel)
+  }, [])
   const isMobile = typeof window !== 'undefined' && window.innerWidth < 768
   const usefulLinks = [
     { title: 'Инструкция панели', url: 'https://github.com/Fikisq/xkeen-csqtt#readme' },
@@ -930,13 +978,6 @@ export function ConfigPanel({ onOpenTemplate, onRefreshConfigs, editorRef, confi
 
   const activeRoutingDraft = routingDraft?.file === (isMihomo ? mihomoConfig?.file : xraySelectorsConfig?.file) ? routingDraft : null
   const routingUtilities = routingAutoSaving && <span className="text-muted-foreground text-xs" role="status" aria-live="polite">Применяется…</span>
-  const routingToolbar = (<div className="border-border bg-input-background m-3 flex shrink-0 flex-wrap items-center gap-2 rounded-xl border p-3">
-                  {!isMihomo && <><Button size="sm" disabled={!activeRoutingDraft || routingSaving} onClick={() => { if (xraySelectorsConfig) void applyXrayRoutingEdit(xraySelectorsConfig.file, content => content, 'Маршрутизация сохранена и применена', true) }}>{routingSaving ? 'Применение…' : 'Сохранить и применить'}</Button>
-                  <Button size="sm" variant="outline" disabled={!activeRoutingDraft || routingSaving} onClick={() => setRoutingDraft(null)}>Отменить изменения</Button></>}
-                  <span className="text-muted-foreground mr-auto text-xs" role="status">{isMihomo ? routingSaving ? 'Проверка и применение маршрута…' : 'Изменения применяются автоматически' : activeRoutingDraft ? 'Есть неприменённые изменения' : 'Все изменения сохранены'}</span>
-                  {routingUtilities}
-                </div>
-  )
   const deviceDraftToolbar = activeRoutingDraft && (<div className="border-border bg-input-background m-3 flex shrink-0 flex-wrap items-center gap-2 rounded-xl border p-3">
     <Button size="sm" disabled={routingSaving} onClick={() => { if (xraySelectorsConfig) void applyXrayRoutingEdit(xraySelectorsConfig.file, content => content, 'Маршрутизация сохранена и применена', true) }}>{routingSaving ? 'Применение…' : 'Сохранить и применить'}</Button>
     <Button size="sm" variant="outline" disabled={routingSaving} onClick={() => setRoutingDraft(null)}>Отменить изменения</Button>
@@ -946,126 +987,128 @@ export function ConfigPanel({ onOpenTemplate, onRefreshConfigs, editorRef, confi
   return (
     <TooltipProvider delayDuration={500}>
       <>
-        <div className="border-border bg-card flex flex-col overflow-hidden rounded-xl border md:min-h-0 md:flex-1">
-          <div className={cn('flex shrink-0 flex-col gap-2 px-3 pt-3 pb-4 sm:px-4 sm:pt-4 sm:pb-5 md:flex-row md:items-start')}>
-            <div className="flex min-w-0 flex-1 items-center gap-2">
-              {(
-                <div className="min-w-0 w-full">
-                  <Tabs
-                    value={currentPanel}
-                    onValueChange={(value) => {
-                      const panel = value as typeof activePanel
-                      setActivePanel(panel)
-                      setMountedPanels((prev) => (prev.has(panel) ? prev : new Set([...prev, panel])))
-                    }}
-                    className="min-w-0 w-full flex-row!"
-                  >
-                    <TabsList aria-label="Разделы панели" className="h-auto! w-fit max-w-full flex-wrap justify-start gap-1 rounded-xl border border-border/50 bg-input-background p-1.5">
-                      <TabsTrigger value="selectors" className={navigationTabClass} disabled={!isRunning}>
-                        Маршрутизация
-                      </TabsTrigger>
-                      {isMihomo && (
-                        <TabsTrigger value="connections" className={navigationTabClass} disabled={!isRunning}>
-                          Соединения
-                        </TabsTrigger>
-                      )}
-                      <TabsTrigger value="autoswitch" className={navigationTabClass}>Автопереключение</TabsTrigger>
-                      <TabsTrigger value="backups" className={navigationTabClass}>Резервные копии</TabsTrigger>
-                      <TabsTrigger value="geofiles" className={navigationTabClass}>Геофайлы</TabsTrigger>
-                      <TabsTrigger value="config" className={navigationTabClass} disabled={routingAutoSaving}>
-                        Конфигурация
-                      </TabsTrigger>
-                    </TabsList>
-                  </Tabs>
-                </div>
-              )}
+        <div data-view={currentPanel} className="workspace flex flex-col gap-3 md:min-h-0 md:flex-1">
+          <div className="border-border bg-card flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border p-1.5">
+            <div className="min-w-0">
+              <Tabs
+                value={currentPanel}
+                onValueChange={(value) => {
+                  const panel = value as typeof activePanel
+                  setActivePanel(panel)
+                  setMountedPanels((prev) => (prev.has(panel) ? prev : new Set([...prev, panel])))
+                }}
+                className="min-w-0 flex-row!"
+              >
+                <TabsList aria-label="Разделы панели" className="h-auto! w-fit max-w-full flex-wrap justify-start gap-0.5 bg-transparent p-0">
+                  <TabsTrigger value="selectors" className={cn(navigationTabClass, 'px-2.5!')} disabled={!isRunning}>
+                    Маршрутизация
+                  </TabsTrigger>
+                  {isMihomo && (
+                    <TabsTrigger value="connections" className={cn(navigationTabClass, 'px-2.5!')} disabled={!isRunning}>
+                      Соединения
+                    </TabsTrigger>
+                  )}
+                  <TabsTrigger value="subscriptions" className={cn(navigationTabClass, 'px-2.5!')}>
+                    Подписки
+                  </TabsTrigger>
+                  <TabsTrigger value="autoswitch" className={cn(navigationTabClass, 'px-2.5!')}>Автопереключение</TabsTrigger>
+                  <TabsTrigger value="geofiles" className={cn(navigationTabClass, 'px-2.5!')}>Геофайлы</TabsTrigger>
+                  <TabsTrigger value="backups" className={cn(navigationTabClass, 'px-2.5!')}>Резервные копии</TabsTrigger>
+                  <TabsTrigger value="panel" className={cn(navigationTabClass, 'px-2.5!')}>Управление панелью</TabsTrigger>
+                  <TabsTrigger value="config" className={cn(navigationTabClass, 'px-2.5!')} disabled={routingAutoSaving}>
+                    Конфигурация
+                  </TabsTrigger>
+                </TabsList>
+              </Tabs>
             </div>
 
-            {isMihomo && currentPanel === 'connections' && (
-              <div className="ml-auto flex items-center gap-2">
-                <span className="text-muted-foreground text-xs">Режим маршрутизации</span>
-                <Select value={mode} items={{ direct: 'DIRECT', rule: 'RULE', global: 'GLOBAL' }} onValueChange={(value) => changeMode(value as ClashMode)}>
-                  <SelectTrigger className="w-30">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup>
-                      <SelectItem value="direct">DIRECT</SelectItem>
-                      <SelectItem value="rule">RULE</SelectItem>
-                      <SelectItem value="global">GLOBAL</SelectItem>
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-              </div>
-            )}
+            <div className="border-border/70 bg-input-background/70 ml-auto flex shrink-0 items-center divide-x divide-border/60 overflow-hidden rounded-lg border">
+              {isConfigsLoading || !version ? (
+                <Skeleton className="h-9 w-36 rounded-none" />
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => dispatchModal({ type: 'SHOW_MODAL', modal: 'showCoreManageModal', show: true })}
+                  className="hover:bg-input-background-hover flex h-9 cursor-pointer items-center gap-1.5 px-2.5 text-sm font-medium whitespace-nowrap transition-colors"
+                  title="Управление ядрами"
+                >
+                  <IconCpu size={16} className="text-primary shrink-0" />
+                  <span>{capitalize(currentCore)}</span>
+                  {coreVersions[currentCore] && (
+                    <span className="text-muted-foreground font-normal">{coreVersions[currentCore]}</span>
+                  )}
+                  {isOutdatedCore && (
+                    <span className="relative mb-2 -ml-0.5 flex">
+                      <span className="absolute inline-flex size-full animate-ping rounded-full bg-blue-400 opacity-75" />
+                      <span className="relative inline-flex size-1.5 rounded-full bg-blue-500" />
+                    </span>
+                  )}
+                </button>
+              )}
 
-            {isMihomo && currentPanel === 'selectors' && (
-              <div className="ml-auto flex items-center gap-1.5">
-                <Button variant="outline" className="text-[13px]" onClick={() => window.dispatchEvent(new Event('mihomo:open-subscriptions'))}>Подписки</Button>
+              <button
+                type="button"
+                onClick={() => setTerminalOpen(true)}
+                title="Консоль Entware"
+                aria-label="Консоль Entware"
+                className="hover:bg-input-background-hover flex h-9 cursor-pointer items-center gap-1.5 px-2.5 text-sm font-medium whitespace-nowrap transition-colors"
+              >
+                <IconTerminal2 size={16} className="text-muted-foreground shrink-0" />
+                <span className="hidden sm:inline">Консоль</span>
+              </button>
 
-              </div>
-            )}
-
-            {(currentPanel === 'config') && (
-              <div className="scrollbar-none overflow-x-auto overflow-y-hidden [-ms-overflow-style:none] md:ml-auto [&::-webkit-scrollbar]:hidden">
-                {isConfigsLoading ? (
-                  <div className="flex gap-2">
-                    {[525, 310].map((w) => (
-                      <Skeleton key={w} className="h-9 gap-0.5 rounded-lg p-0.75" style={{ width: w }} />
-                    ))}
-                  </div>
-                ) : (
-                  <Tabs
-                    value={activeConfig?.file || ''}
-                    onValueChange={(value) => {
-                      const index = configs.findIndex((c) => c.file === value)
-                      if (index >= 0) switchTab(index)
-                    }}
-                    className="flex-row!"
-                  >
-                    {coreConfigs.length > 0 && (
-                      <TabsList className="shrink-0">
-                        {coreConfigs.map((config) => (
-                          <ConfigTab
-                            key={config.file}
-                            config={config}
-                            currentCore={currentCore}
-                            showToast={showToast}
-                            onRefreshConfigs={refreshConfigsAndEditor}
-                            withContextMenu
-                          />
-                        ))}
-                      </TabsList>
-                    )}
-                    {xkeenConfigs.length > 0 && (
-                      <TabsList className="shrink-0">
-                        {xkeenConfigs.map((config) => (
-                          <ConfigTab
-                            key={config.file}
-                            config={config}
-                            currentCore={currentCore}
-                            showToast={showToast}
-                            onRefreshConfigs={refreshConfigsAndEditor}
-                          />
-                        ))}
-                      </TabsList>
-                    )}
-                  </Tabs>
-                )}
-              </div>
-            )}
-            {xrayMigrationConfig && currentPanel === 'selectors' && <Button variant="outline" className="text-[13px]" onClick={() => void applyXrayRoutingEdit(xrayMigrationConfig.file, enableXrayRoutingCards, 'Карточки Xray и маршрутизация для IP включены', true)}>Включить карточки Xray</Button>}
+              {!isConfigsLoading && version && (
+                <button
+                  type="button"
+                  onClick={() => setPanelReleasesOpen(true)}
+                  title={`Версия и обновления панели · ${version}`}
+                  aria-label="Версия и обновления панели"
+                  className="hover:bg-input-background-hover flex h-9 cursor-pointer items-center gap-1.5 px-2.5 text-sm font-medium whitespace-nowrap transition-colors"
+                >
+                  <IconDownload size={16} className="text-muted-foreground shrink-0" />
+                  <span>v{version.replace(/^v/, '')}</span>
+                </button>
+              )}
+            </div>
           </div>
 
+          {((isMihomo && currentPanel === 'connections') || (xrayMigrationConfig && currentPanel === 'selectors')) && (
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {isMihomo && currentPanel === 'connections' && (
+                <div className="flex items-center gap-2">
+                  <span className="text-muted-foreground text-xs">Режим маршрутизации</span>
+                  <Select value={mode} items={{ direct: 'DIRECT', rule: 'RULE', global: 'GLOBAL' }} onValueChange={(value) => changeMode(value as ClashMode)}>
+                    <SelectTrigger className="w-30">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        <SelectItem value="direct">DIRECT</SelectItem>
+                        <SelectItem value="rule">RULE</SelectItem>
+                        <SelectItem value="global">GLOBAL</SelectItem>
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
+
+              {xrayMigrationConfig && currentPanel === 'selectors' && (
+                <Button variant="outline" className="text-[13px]" onClick={() => void applyXrayRoutingEdit(xrayMigrationConfig.file, enableXrayRoutingCards, 'Карточки Xray и маршрутизация для IP включены', true)}>Включить карточки Xray</Button>
+              )}
+            </div>
+          )}
+
           {currentPanel === 'backups' && <LazyBoundary><BackupsModal embedded open onOpenChange={() => {}} onRefreshConfigs={refreshConfigsAndEditor} /></LazyBoundary>}
+          {currentPanel === 'subscriptions' && <LazyBoundary><UnifiedSubscriptions embedded onApplied={refreshConfigsAndEditor} /></LazyBoundary>}
           {currentPanel === 'geofiles' && <LazyBoundary><GeoFilesPanel embedded /></LazyBoundary>}
           {currentPanel === 'autoswitch' && <LazyBoundary><AutoSwitchPanel /></LazyBoundary>}
-          <div className={cn('relative', currentPanel !== 'config' ? '' : 'min-h-175! md:min-h-0 md:flex-1')}>
+          {currentPanel === 'panel' && <LazyBoundary><PanelSettingsView embedded /></LazyBoundary>}
+          <div className={cn('relative', currentPanel === 'selectors' || currentPanel === 'connections' ? 'border-border bg-card overflow-x-clip rounded-xl border p-1' : '', currentPanel !== 'config' ? '' : 'border-border bg-card flex min-h-[calc(100dvh-84px)] flex-col overflow-hidden rounded-xl border md:min-h-0 md:flex-1')}>
             {isMihomo && (
               <>
                 {mountedPanels.has('selectors') && (
                   <div className={cn('flex flex-col', currentPanel !== 'selectors' && 'hidden')}>
-                    {routingToolbar}
+                    {routingSaving && <span role="status" className="text-muted-foreground text-sm">Применение маршрута…</span>}
                     <div className={cn('relative min-h-0 flex-1', routingSaving && 'pointer-events-none opacity-60')}>
                     <LazyBoundary>
                       <SelectorsPanel
@@ -1116,119 +1159,170 @@ export function ConfigPanel({ onOpenTemplate, onRefreshConfigs, editorRef, confi
               </div>
             )}
 
-            {!isConfigsLoading && (currentPanel === 'config' || mountedPanels.has('config')) && (
-              <div
-                className={cn(
-                  'absolute inset-0',
-                  currentPanel !== 'config' && 'hidden'
-                )}
-              >
-                <CodeMirrorEditorLazy
-                  ref={editorRef}
-                  onContentChange={handleContentChange}
-                  onValidationChange={handleValidationChange}
-                  onReady={handleEditorReady}
-                  onSave={() => saveCurrentConfig()}
-                />
-              </div>
-            )}
-          </div>
+            {currentPanel === 'config' && (
+              <div className="border-border/70 flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-2">
+                <div className="flex min-w-0 flex-wrap items-center gap-3">
+                  {coreConfigs.length + xkeenConfigs.length > 1 && (
+                    <Tabs
+                      value={activeConfig?.file || ''}
+                      onValueChange={(value) => {
+                        const index = configs.findIndex((c) => c.file === value)
+                        if (index >= 0) switchTab(index)
+                      }}
+                      className="flex-row!"
+                    >
+                      {coreConfigs.length > 0 && (
+                        <TabsList className="shrink-0">
+                          {coreConfigs.map((config) => (
+                            <ConfigTab
+                              key={config.file}
+                              config={config}
+                              currentCore={currentCore}
+                              showToast={showToast}
+                              onRefreshConfigs={refreshConfigsAndEditor}
+                              withContextMenu
+                            />
+                          ))}
+                        </TabsList>
+                      )}
+                      {xkeenConfigs.length > 0 && (
+                        <TabsList className="shrink-0">
+                          {xkeenConfigs.map((config) => (
+                            <ConfigTab
+                              key={config.file}
+                              config={config}
+                              currentCore={currentCore}
+                              showToast={showToast}
+                              onRefreshConfigs={refreshConfigsAndEditor}
+                            />
+                          ))}
+                        </TabsList>
+                      )}
+                    </Tabs>
+                  )}
 
-          {(currentPanel === 'config') && (
-            <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 px-3 pb-3 sm:px-4 sm:pb-4">
-              <div className="min-w-0 text-xs">
-                {isConfigsLoading ? (
-                  <Skeleton className="h-4 w-30" />
-                ) : validationState && activeConfig && isJsonOrYaml ? (
-                  <span
-                    className={cn(
-                      'flex items-center gap-1.5 text-[13px] tracking-wide',
-                      validationState.isValid ? 'text-green-400/90' : 'text-red-500'
-                    )}
-                  >
-                    {validationState.isValid ? <IconCheck size={15} /> : <IconX size={15} />}
-                    {validationState.isValid
-                      ? `${fileLanguage?.toUpperCase()} валиден`
-                      : `Ошибка: ${validationState.error || 'Файл невалиден'}`}
-                  </span>
-                ) : null}
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                {isConfigsLoading ? (
-                  <div className="flex gap-1.5">
-                    {[120, 117, 96, 100].map((w) => (
-                      <Skeleton key={w} className="h-9" style={{ width: w }} />
-                    ))}
-                  </div>
-                ) : (
-                  <>
-                    <Tooltip>
-                      <TooltipTrigger render={
-                        <Button
-                          size="default"
-                          disabled={!canApply}
-                          className="bg-green-600 text-white hover:bg-green-700"
-                          onClick={() => saveAndApply()}
-                        >
-                          <IconRefresh data-icon="inline-start" /> Применить
-                        </Button>
-                      } />
-                      <TooltipContent>Сохранить и перезапустить</TooltipContent>
-                    </Tooltip>
-                    <Button size="default" disabled={!canSave} onClick={() => saveCurrentConfig()}>
-                      <IconDeviceFloppy data-icon="inline-start" /> Сохранить
-                    </Button>
-                    <Tooltip>
-                      <TooltipTrigger render={
-                        <Button variant="outline" disabled={!canFormat} onClick={() => editorRef.current?.format()}>
-                          <IconCode data-icon="inline-start" /> <span className="hidden sm:inline">Формат</span>
-                        </Button>
-                      } />
-                      <TooltipContent>Форматировать файл</TooltipContent>
-                    </Tooltip>
-                    <DropdownMenu>
-                      <DropdownMenuTrigger render={<Button variant="outline"><IconDotsFilled data-icon="inline-start" /> <span className="hidden sm:inline">Утилиты</span></Button>} />
-                      <DropdownMenuContent align="end" className="min-w-57">
-                        <DropdownMenuGroup>
-                          <DropdownMenuLabel>Утилиты</DropdownMenuLabel>
-                          <DropdownMenuItem onClick={onOpenTemplate}>
-                            <IconFileText /> Шаблоны конфигураций
-                          </DropdownMenuItem>
+                  {isConfigsLoading ? (
+                    <Skeleton className="h-4 w-30" />
+                  ) : validationState && activeConfig && isJsonOrYaml ? (
+                    <span
+                      className={cn(
+                        'flex items-center gap-1.5 text-sm font-medium',
+                        validationState.isValid ? 'text-emerald-500' : 'text-red-500'
+                      )}
+                    >
+                      {validationState.isValid ? <IconCheck size={16} /> : <IconX size={16} />}
+                      {validationState.isValid
+                        ? `${fileLanguage?.toUpperCase()} валиден`
+                        : `Ошибка: ${validationState.error || 'Файл невалиден'}`}
+                    </span>
+                  ) : null}
+                </div>
 
-                        </DropdownMenuGroup>
-                        <DropdownMenuSeparator />
-                        {isMobile ? (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {isConfigsLoading ? (
+                    <div className="flex gap-1.5">
+                      {[110, 105, 90, 95].map((w) => (
+                        <Skeleton key={w} className="h-9" style={{ width: w }} />
+                      ))}
+                    </div>
+                  ) : (
+                    <>
+                      <Tooltip>
+                        <TooltipTrigger render={
+                          <Button
+                            size="sm"
+                            disabled={!canApply}
+                            className="bg-green-600 text-white hover:bg-green-700"
+                            onClick={() => saveAndApply()}
+                          >
+                            <IconRefresh data-icon="inline-start" /> Применить
+                          </Button>
+                        } />
+                        <TooltipContent>Сохранить и перезапустить</TooltipContent>
+                      </Tooltip>
+                      <Button size="sm" disabled={!canSave} onClick={() => saveCurrentConfig()}>
+                        <IconDeviceFloppy data-icon="inline-start" /> Сохранить
+                      </Button>
+                      <Tooltip>
+                        <TooltipTrigger render={
+                          <Button size="sm" variant="outline" disabled={!canFormat} onClick={() => editorRef.current?.format()}>
+                            <IconCode data-icon="inline-start" /> <span className="hidden sm:inline">Формат</span>
+                          </Button>
+                        } />
+                        <TooltipContent>Форматировать файл</TooltipContent>
+                      </Tooltip>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger render={<Button size="sm" variant="outline"><IconDotsFilled data-icon="inline-start" /> <span className="hidden sm:inline">Утилиты</span></Button>} />
+                        <DropdownMenuContent align="end" className="min-w-57">
                           <DropdownMenuGroup>
-                            <DropdownMenuLabel>Полезные ссылки</DropdownMenuLabel>
-                            {usefulLinks.map((link) => (
-                              <DropdownMenuItem key={link.url} onClick={() => window.open(link.url, '_blank', 'noopener,noreferrer')}>
-                                <IconExternalLinkFilled /> {link.title}
-                              </DropdownMenuItem>
-                            ))}
+                            <DropdownMenuLabel>Утилиты</DropdownMenuLabel>
+                            <DropdownMenuItem onClick={onOpenTemplate}>
+                              <IconFileText /> Шаблоны конфигураций
+                            </DropdownMenuItem>
                           </DropdownMenuGroup>
-                        ) : (
-                          <DropdownMenuSub>
-                            <DropdownMenuSubTrigger>
-                              <IconExternalLinkFilled /> Полезные ссылки
-                            </DropdownMenuSubTrigger>
-                            <DropdownMenuSubContent className="min-w-55">
+                          <DropdownMenuSeparator />
+                          {isMobile ? (
+                            <DropdownMenuGroup>
+                              <DropdownMenuLabel>Полезные ссылки</DropdownMenuLabel>
                               {usefulLinks.map((link) => (
                                 <DropdownMenuItem key={link.url} onClick={() => window.open(link.url, '_blank', 'noopener,noreferrer')}>
                                   <IconExternalLinkFilled /> {link.title}
                                 </DropdownMenuItem>
                               ))}
-                            </DropdownMenuSubContent>
-                          </DropdownMenuSub>
-                        )}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </>
-                )}
+                            </DropdownMenuGroup>
+                          ) : (
+                            <DropdownMenuSub>
+                              <DropdownMenuSubTrigger>
+                                <IconExternalLinkFilled /> Полезные ссылки
+                              </DropdownMenuSubTrigger>
+                              <DropdownMenuSubContent className="min-w-55">
+                                {usefulLinks.map((link) => (
+                                  <DropdownMenuItem key={link.url} onClick={() => window.open(link.url, '_blank', 'noopener,noreferrer')}>
+                                    <IconExternalLinkFilled /> {link.title}
+                                  </DropdownMenuItem>
+                                ))}
+                              </DropdownMenuSubContent>
+                            </DropdownMenuSub>
+                          )}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </>
+                  )}
+                </div>
               </div>
-            </div>
-          )}
+            )}
+
+            {!isConfigsLoading && (currentPanel === 'config' || mountedPanels.has('config')) && (
+              <div
+                className={cn(
+                  'relative min-h-0 flex-1',
+                  currentPanel !== 'config' && 'hidden'
+                )}
+              >
+                <div className="config-editor-host absolute inset-0">
+                  <CodeMirrorEditorLazy
+                    ref={editorRef}
+                    onContentChange={handleContentChange}
+                    onValidationChange={handleValidationChange}
+                    onReady={handleEditorReady}
+                    onSave={() => saveCurrentConfig()}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
         </div>
         <BackupsModalContainer onRefreshConfigs={refreshConfigsAndEditor} />
+        {panelReleasesOpen && (
+          <LazyBoundary>
+            <PanelReleases open={panelReleasesOpen} onClose={() => setPanelReleasesOpen(false)} version={version} />
+          </LazyBoundary>
+        )}
+        {terminalOpen && (
+          <LazyBoundary>
+            <EntwareTerminal onClose={() => setTerminalOpen(false)} />
+          </LazyBoundary>
+        )}
       </>
     </TooltipProvider>
   )

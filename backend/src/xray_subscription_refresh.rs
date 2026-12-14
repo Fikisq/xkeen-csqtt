@@ -10,6 +10,9 @@ pub(crate) mod live;
 #[path = "xray_subscription_nodes.rs"]
 pub(crate) mod nodes;
 
+#[path = "xray_subscription_json.rs"]
+mod json_profiles;
+
 const CONFIG: &str = "/opt/etc/xray/configs/00_config.json";
 const BACKUP: &str = "/opt/etc/xkeen/xray-subscription-before-auto.json";
 
@@ -22,6 +25,7 @@ fn uris(content: &str) -> Result<Vec<String>, String> {
     };
     let links: Vec<_> = decoded.lines().map(str::trim)
         .filter(|line| ["vless://", "vmess://", "trojan://", "ss://", "hysteria2://", "hy2://"].iter().any(|prefix| line.starts_with(prefix)))
+        .filter(|line| !json_profiles::notice(line))
         .map(String::from).collect();
     if links.is_empty() || links.len() > 64 { return Err("Подписка не содержит 1–64 поддерживаемых узла".into()); }
     Ok(links)
@@ -155,20 +159,20 @@ async fn refresh(state: &AppState, apply: bool, diagnostics: &mut Vec<String>) -
     if entries.is_empty() { return Ok(false); }
     let mut downloaded = Vec::new();
     for entry in &entries {
-        let response = subscription::preview_subscription(Json(SubscriptionRequest { url: entry.url.clone(), allow_lan: true })).await.0;
+        let response = subscription::preview_subscription(Json(SubscriptionRequest { url: entry.url.clone(), allow_lan: entry.allow_lan, hwid: entry.hwid.clone() })).await.0;
         let content = response["content"].as_str().ok_or("Не удалось загрузить подписку Xray")?;
-        downloaded.push(uris(content)?);
+        let nodes = if content.trim_start().starts_with(['[', '{']) {
+            json_profiles::parse(content)?
+        } else {
+            uris(content)?.iter().map(|uri| outbound(uri, "imported")).collect::<Result<Vec<_>, _>>()?
+        };
+        downloaded.push(nodes);
     }
     let _guard = state.app_config_lock.lock().await;
     let original = tokio::fs::read_to_string(CONFIG).await.map_err(|_| "Конфигурация Xray не найдена")?;
     let mut config: Value = serde_json::from_str(&original).map_err(|_| "Некорректный JSON Xray")?;
     let mut outbounds = config["outbounds"].as_array().cloned().ok_or("Нет outbounds Xray")?;
-    for (entry, links) in entries.into_iter().zip(downloaded) {
-        let prefix = if entry.id == "legacy" { "sub-".to_string() } else { format!("sub-{}-", entry.id) };
-        let generated: Vec<_> = links.iter().enumerate().map(|(index, uri)| {
-            let tag = format!("{prefix}{:02}", index + 1);
-            outbound(uri, &tag)
-        }).collect::<Result<_, _>>()?;
+    for (entry, generated) in entries.into_iter().zip(downloaded) {
         let mut current = config.clone();
         current["outbounds"] = json!(outbounds);
         outbounds = nodes::merge(&current, &entry.id, generated)?;
@@ -252,8 +256,18 @@ async fn write_private(path: &str, data: &str) -> std::io::Result<()> {
 
 pub fn start(state: AppState) {
     tokio::spawn(async move {
+        let mut elapsed = Duration::ZERO;
         loop {
-            tokio::time::sleep(Duration::from_secs(3600)).await;
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            let Some(interval) = crate::subscription_meta::auto_refresh_interval().await else {
+                elapsed = Duration::ZERO;
+                continue;
+            };
+            elapsed += Duration::from_secs(60);
+            if elapsed < interval {
+                continue;
+            }
+            elapsed = Duration::ZERO;
             match refresh(&state, true, &mut Vec::new()).await {
                 Ok(true) => log("INFO", "Подписки Xray обновлены автоматически".into()),
                 Ok(false) => {},

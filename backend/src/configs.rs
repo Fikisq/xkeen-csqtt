@@ -47,6 +47,8 @@ pub struct XraySetupReq {
     content: String,
     subscription_url: Option<String>,
     subscription_allow_lan: Option<bool>,
+    #[serde(default, rename = "previousContent")]
+    previous_content: Option<String>,
     subscriptions: Option<Vec<XraySubscriptionEntry>>,
     #[serde(default, rename = "liveApply")]
     live_apply: bool,
@@ -59,6 +61,8 @@ pub(crate) struct XraySubscriptionEntry {
     pub(crate) url: String,
     #[serde(default)]
     pub(crate) allow_lan: bool,
+    #[serde(default)]
+    pub(crate) hwid: String,
 }
 #[derive(Deserialize)]
 pub struct DeleteReq {
@@ -189,6 +193,7 @@ pub(crate) async fn read_xray_subscriptions() -> Vec<XraySubscriptionEntry> {
     if url.is_empty() { return Vec::new() }
     vec![XraySubscriptionEntry {
         id: "legacy".into(),
+        hwid: String::new(),
         url: url.into(),
         allow_lan: tokio::fs::metadata(XRAY_SUBSCRIPTION_LAN_FILE).await.is_ok(),
     }]
@@ -239,6 +244,12 @@ pub(crate) async fn xray_files_with_replacement(file: &str, content: &str) -> Ve
 
 pub async fn put_xray_setup(State(state): State<AppState>, Json(req): Json<XraySetupReq>) -> impl IntoResponse {
     let _guard = state.app_config_lock.lock().await;
+    if req.subscriptions.is_some() {
+        let current = tokio::fs::read_to_string(XRAY_SETUP_FILE).await.unwrap_or_default();
+        if req.previous_content.as_deref() != Some(current.as_str()) {
+            return Json(serde_json::json!({"success": false, "error": "Конфигурация изменилась или окно устарело. Закройте и снова откройте подписки; сохранённые узлы не изменены"}));
+        }
+    }
     if req.content.trim().is_empty() {
         return Json(serde_json::json!({ "success": false, "error": "Вставьте конфигурацию Xray" }));
     }
@@ -343,7 +354,13 @@ pub async fn put_xray_setup(State(state): State<AppState>, Json(req): Json<XrayS
             }
         }
     }
-    if let Some(entries) = req.subscriptions {
+    if let Some(mut entries) = req.subscriptions {
+        let stored = read_xray_subscriptions().await;
+        for entry in &mut entries {
+            if entry.hwid.trim().is_empty() {
+                if let Some(saved) = stored.iter().find(|old| old.id == entry.id && old.url == entry.url) { entry.hwid = saved.hwid.clone(); }
+            }
+        }
         if let Err(e) = tokio::fs::create_dir_all(XKEEN_CONF_DIR).await {
             return Json(serde_json::json!({ "success": true, "warning": format!("Xray JSON сохранён, но каталог подписок недоступен: {e}") }));
         }

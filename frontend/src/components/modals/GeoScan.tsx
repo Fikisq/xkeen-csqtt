@@ -1,124 +1,281 @@
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
 import { UtilityPanel } from '@/components/configuration/UtilityPanel'
 import { MihomoGeoFiles, MihomoGeodata } from '@/components/configuration/MihomoGeoFiles'
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { IconSearch, IconServer, IconWorld, IconPlus, IconRefresh } from '@tabler/icons-react'
-import { useEffect, useRef, useState } from 'react'
-import { useAppContext, useModalContext } from '../../lib/store'
-import { copyText } from '../../lib/utils'
+import {
+  IconCopy,
+  IconDatabase,
+  IconPlus,
+  IconRefresh,
+  IconSearch,
+  IconServer,
+  IconWorld,
+  IconX,
+} from '@tabler/icons-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { apiCall } from '@/lib/api'
+import { useAppContext, useModalContext } from '@/lib/store'
+import { copyText, cn } from '@/lib/utils'
 import { Input } from '@/components/ui/input'
-import { GeoFilePreview } from '@/components/configuration/GeoFilePreview'
 
 type GeoType = 'domain' | 'ip'
+type Core = 'xray' | 'mihomo'
+type Catalog = Record<Core, Record<GeoType, string[]>>
 type FileStatus = {
   categories: string[]
   status: 'idle' | 'scanning' | 'found' | 'not-found' | 'error'
 }
+type GeoCategoryItem = { name: string; count: number }
+type GeoRecordItem = { kind: string; value: string }
+
+const CORES = ['xray', 'mihomo'] as const
+const KINDS = ['domain', 'ip'] as const
+const LABEL = { domain: 'GeoSite', ip: 'GeoIP', xray: 'Xray', mihomo: 'Mihomo' } as const
 
 export function GeoScanModal({ embedded = false }: { embedded?: boolean } = {}) {
   const { modals, dispatch } = useModalContext()
-  const [core, setCore] = useState('xray')
-  const [mihomoView, setMihomoView] = useState('geodata')
-  const [geodataRefresh, setGeodataRefresh] = useState(0)
-  const content = <><div className="flex flex-wrap items-center justify-between gap-3"><h2 className="flex items-center gap-2 text-ui-title font-semibold"><IconSearch size={20}/>Геофайлы</h2><Tabs value={core} onValueChange={setCore}><TabsList><TabsTrigger value="xray">Xray</TabsTrigger><TabsTrigger value="mihomo">Mihomo</TabsTrigger></TabsList></Tabs></div>{core === 'xray' ? <DatGeoFiles key="xray" core="xray" embedded /> : <><Tabs value={mihomoView} onValueChange={setMihomoView}><TabsList><TabsTrigger value="geodata">Геобазы</TabsTrigger><TabsTrigger value="rulesets">Rule-set’ы</TabsTrigger></TabsList></Tabs>{mihomoView === 'geodata' ? <><details className="text-ui"><summary className="text-muted-foreground cursor-pointer">Сведения о геобазах</summary><MihomoGeodata refresh={geodataRefresh} /></details><DatGeoFiles key="mihomo" core="mihomo" embedded onUploaded={() => setGeodataRefresh(value => value + 1)} /></> : <section className="p-4"><MihomoGeoFiles /></section>}</>}</>
-  if (embedded) return <div className="space-y-3 p-4">{content}</div>
-  return <UtilityPanel open={modals.showGeoScanModal} onOpenChange={open => dispatch({type:'SHOW_MODAL', modal:'showGeoScanModal',show:open})} title="Геофайлы" description="Базы доменов и IP для Xray и Mihomo.">{content}</UtilityPanel>
+  const content = <DatGeoFiles />
+
+  if (embedded) return content
+  return (
+    <UtilityPanel
+      open={modals.showGeoScanModal}
+      onOpenChange={(open) => dispatch({ type: 'SHOW_MODAL', modal: 'showGeoScanModal', show: open })}
+      title="Геофайлы"
+      description="Базы доменов и IP для Xray и Mihomo."
+    >
+      <div className="p-4">{content}</div>
+    </UtilityPanel>
+  )
 }
 
-function DatGeoFiles({ embedded = false, core = 'xray', onUploaded }: { embedded?: boolean; core?: 'xray' | 'mihomo'; onUploaded?: () => void } = {}) {
-  const { showToast } = useAppContext()
-  const { modals, dispatch } = useModalContext()
-  const [geoType, setGeoType] = useState<GeoType>('domain')
-  const [input, setInput] = useState('')
-  const [geoFiles, setGeoFiles] = useState<{ domain: string[]; ip: string[] }>({
-    domain: [],
-    ip: [],
+function compatibilityLabel(cores: Core[]) {
+  if (cores.length >= 2) return 'Xray + Mihomo'
+  return cores[0] === 'mihomo' ? 'Mihomo' : 'Xray'
+}
+
+function compatibilityShort(cores: Core[]) {
+  if (cores.length >= 2) return 'Оба'
+  return cores[0] === 'mihomo' ? 'Mihomo' : 'Xray'
+}
+
+function coreBadgeClass(cores: Core[]) {
+  if (cores.length >= 2) {
+    return 'border border-emerald-500/35 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+  }
+  if (cores[0] === 'mihomo') {
+    return 'border border-violet-500/35 bg-violet-500/15 text-violet-700 dark:text-violet-300'
+  }
+  return 'border border-sky-500/35 bg-sky-500/15 text-sky-700 dark:text-sky-400'
+}
+
+function DatGeoFiles() {
+  const { showToast, state } = useAppContext()
+  const preferred: Core = state.currentCore === 'mihomo' ? 'mihomo' : 'xray'
+  const [core, setCore] = useState<Core>(preferred)
+  const [extra, setExtra] = useState<'rules' | 'info' | null>(null)
+  const [catalog, setCatalog] = useState<Catalog>({
+    xray: { domain: [], ip: [] },
+    mihomo: { domain: [], ip: [] },
   })
-  const [selectedFiles, setSelectedFiles] = useState<string[]>([])
+  const [geoType, setGeoType] = useState<GeoType>('domain')
+  const [query, setQuery] = useState('')
+  const [scanAll, setScanAll] = useState(false)
+  const [activeFile, setActiveFile] = useState<string | null>(null)
   const [fileStatuses, setFileStatuses] = useState<Record<string, FileStatus>>({})
   const [scanning, setScanning] = useState(false)
   const [loading, setLoading] = useState(true)
   const [uploading, setUploading] = useState(false)
-  const [previewFile, setPreviewFile] = useState<string | null>(null)
   const uploadInput = useRef<HTMLInputElement>(null)
 
-  const close = () => dispatch({ type: 'SHOW_MODAL', modal: 'showGeoScanModal', show: false })
+  const [categories, setCategories] = useState<GeoCategoryItem[]>([])
+  const [categoriesLoading, setCategoriesLoading] = useState(false)
+  const [categoriesError, setCategoriesError] = useState('')
+  const [selectedCategory, setSelectedCategory] = useState('')
+  const [records, setRecords] = useState<GeoRecordItem[]>([])
+  const [recordsTotal, setRecordsTotal] = useState(0)
+  const [recordsPage, setRecordsPage] = useState(0)
+  const [recordsLoading, setRecordsLoading] = useState(false)
 
   function initStatuses(files: string[]) {
     setFileStatuses(Object.fromEntries(files.map((f) => [f, { categories: [], status: 'idle' as const }])))
   }
 
-  async function loadGeoFiles() {
+  async function loadGeoFiles(owner: Core = core, kind: GeoType = geoType, focus = activeFile) {
     setLoading(true)
-    try {
-      const res = await fetch(`/api/geo?core=${core}`)
-      const data = await res.json()
-      if (data.success) {
-        const files = {
-          domain: data.site_files || [],
-          ip: data.ip_files || [],
+    const lists = await Promise.all(
+      CORES.map(async (c) => {
+        try {
+          const res = await fetch('/api/geo?core=' + c)
+          const data = await res.json()
+          if (!res.ok || !data.success) throw new Error()
+          return { domain: (data.site_files ?? []) as string[], ip: (data.ip_files ?? []) as string[] }
+        } catch {
+          showToast('Не удалось загрузить список баз ' + LABEL[c], 'error')
+          return { domain: [] as string[], ip: [] as string[] }
         }
-        setGeoFiles(files)
-        setSelectedFiles(files[geoType])
-        initStatuses(files[geoType])
-      }
-    } catch {
-      /* ignore */
-    }
+      }),
+    )
+    const next: Catalog = { xray: lists[0], mihomo: lists[1] }
+    setCatalog(next)
+    const files = next[owner][kind]
+    const first = focus && files.includes(focus) ? focus : files[0] ?? null
+    setActiveFile(first)
+    initStatuses(files)
     setLoading(false)
   }
 
   useEffect(() => {
-    loadGeoFiles()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    void loadGeoFiles()
   }, [])
 
-  function switchType(type: GeoType) {
-    setGeoType(type)
-    setInput('')
-    setSelectedFiles(geoFiles[type])
-    initStatuses(geoFiles[type])
+  function choose(owner: Core, kind: GeoType, file: string | null) {
+    setExtra(null)
+    if (owner !== core || kind !== geoType) {
+      const files = catalog[owner][kind]
+      initStatuses(files)
+      if (kind !== geoType) setQuery('')
+      setCore(owner)
+      setGeoType(kind)
+    }
+    setActiveFile(file)
   }
 
-  async function upload(file: File) {
-    if (core === 'mihomo' && file.name !== (geoType === 'ip' ? 'geoip.dat' : 'geosite.dat')) {
-      showToast(`Для Mihomo нужен файл ${geoType === 'ip' ? 'geoip.dat' : 'geosite.dat'}`, 'error'); return
+  const currentFiles = catalog[core][geoType]
+  const currentActiveFile = activeFile && currentFiles.includes(activeFile) ? activeFile : currentFiles[0] || null
+
+  const activeFileCores = useMemo<Core[]>(() => {
+    if (!currentActiveFile) return [core]
+    const matched = CORES.filter((c) => catalog[c][geoType].includes(currentActiveFile))
+    return matched.length ? [...matched] : [core]
+  }, [catalog, core, currentActiveFile, geoType])
+
+  useEffect(() => {
+    let live = true
+    setCategories([])
+    setCategoriesError('')
+    setSelectedCategory('')
+    setRecords([])
+    setRecordsTotal(0)
+    setRecordsPage(0)
+    if (!currentActiveFile) return
+    setCategoriesLoading(true)
+    void apiCall<{ success: boolean; error?: string; categories?: GeoCategoryItem[] }>(
+      'GET',
+      `geo/categories?${new URLSearchParams({ file: currentActiveFile, kind: geoType, core })}`,
+    )
+      .then((result) => {
+        if (!result.success) throw new Error(result.error || 'Не удалось открыть базу')
+        if (live) {
+          const list = result.categories ?? []
+          setCategories(list)
+          if (list.length > 0) setSelectedCategory(list[0].name)
+        }
+      })
+      .catch((e) => {
+        if (live) setCategoriesError(e instanceof Error ? e.message : String(e))
+      })
+      .finally(() => {
+        if (live) setCategoriesLoading(false)
+      })
+    return () => {
+      live = false
     }
+  }, [currentActiveFile, geoType, core])
+
+  useEffect(() => {
+    let live = true
+    setRecords([])
+    setRecordsTotal(0)
+    if (!currentActiveFile || !selectedCategory) return
+    setRecordsLoading(true)
+    void apiCall<{ success: boolean; error?: string; entries?: GeoRecordItem[]; total?: number }>(
+      'GET',
+      `geo/records?${new URLSearchParams({
+        file: currentActiveFile,
+        kind: geoType,
+        core,
+        category: selectedCategory,
+        offset: String(recordsPage * 100),
+      })}`,
+    )
+      .then((result) => {
+        if (!result.success) throw new Error(result.error || 'Не удалось прочитать записи')
+        if (live) {
+          setRecords(result.entries ?? [])
+          setRecordsTotal(result.total ?? 0)
+        }
+      })
+      .catch(() => {
+        if (live) setRecords([])
+      })
+      .finally(() => {
+        if (live) setRecordsLoading(false)
+      })
+    return () => {
+      live = false
+    }
+  }, [currentActiveFile, geoType, core, selectedCategory, recordsPage])
+
+  async function upload(file: File) {
     if (!file.name.endsWith('.dat') || file.size > 32 * 1024 * 1024 || file.size === 0) {
-      showToast('Нужна база .dat размером до 32 МБ', 'error'); return
+      showToast('Нужна база .dat размером до 32 МБ', 'error')
+      return
     }
     setUploading(true)
     try {
-      const response = await fetch(`/api/geo/upload?file=${encodeURIComponent(file.name)}&kind=${geoType}&core=${core}`, {method: 'POST', headers: {'Content-Type': 'application/octet-stream'}, body: file})
+      const response = await fetch(`/api/geo/upload?file=${encodeURIComponent(file.name)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: file,
+      })
       if (response.status === 413) throw new Error('База превышает ограничение 32 МБ')
       const result = await response.json()
       if (!response.ok || !result.success) throw new Error(result.error || 'Не удалось загрузить базу')
-      await loadGeoFiles()
-      onUploaded?.()
-      showToast('База добавлена. Для маршрутизации выберите её категорию в правиле.')
-    } catch (error) { showToast(error instanceof Error ? error.message : 'Не удалось загрузить базу', 'error') }
-    finally { setUploading(false); if (uploadInput.current) uploadInput.current.value = '' }
+      const owner: Core = result.core
+      const kind: GeoType = result.kind
+      await loadGeoFiles(owner, kind, result.file)
+      setCore(owner)
+      setGeoType(kind)
+      setExtra(null)
+      setQuery('')
+      showToast(`${result.file} · ${LABEL[kind]} · ${LABEL[owner]}`)
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Не удалось загрузить базу', 'error')
+    } finally {
+      setUploading(false)
+      if (uploadInput.current) uploadInput.current.value = ''
+    }
   }
 
-  function toggleFile(filename: string) {
-    setSelectedFiles((prev) => (prev.includes(filename) ? prev.filter((f) => f !== filename) : [...prev, filename]))
+  function ruleTagFor(file: string, category: string, targetCore: Core = core) {
+    return targetCore === 'mihomo'
+      ? `${geoType === 'ip' ? 'geoip' : 'geosite'}:${category.toLowerCase()}`
+      : `ext:${file}:${category.toLowerCase()}`
+  }
+
+  function copyTag(tag: string) {
+    void copyText(tag).then((ok) =>
+      showToast(ok ? `Скопировано: ${tag}` : 'Не удалось скопировать', ok ? 'success' : 'error'),
+    )
   }
 
   async function scan() {
-    if (!input.trim() || selectedFiles.length === 0) return
+    const targetFiles = scanAll ? currentFiles : currentActiveFile ? [currentActiveFile] : []
+    if (!query.trim() || targetFiles.length === 0) return
     setScanning(true)
     const endpoint = geoType === 'ip' ? '/api/geo/ip' : '/api/geo/site'
     const paramName = geoType === 'ip' ? 'ip' : 'domain'
 
-    for (const file of selectedFiles) {
+    initStatuses(currentFiles)
+    for (const file of targetFiles) {
       setFileStatuses((prev) => ({
         ...prev,
         [file]: { status: 'scanning', categories: [] },
       }))
       try {
-        const res = await fetch(`${endpoint}?file=${encodeURIComponent(file)}&${paramName}=${encodeURIComponent(input.trim())}&core=${core}`)
+        const res = await fetch(
+          `${endpoint}?file=${encodeURIComponent(file)}&${paramName}=${encodeURIComponent(query.trim())}&core=${core}`,
+        )
         const data = await res.json()
         if (!data.success && data.error) {
           showToast(data.error, 'error')
@@ -145,25 +302,431 @@ function DatGeoFiles({ embedded = false, core = 'xray', onUploaded }: { embedded
     setScanning(false)
   }
 
-  const currentFiles = geoFiles[geoType]
-  const allSelected = currentFiles.length > 0 && currentFiles.every((f) => selectedFiles.includes(f))
+  function clearSearch() {
+    setQuery('')
+    initStatuses(currentFiles)
+  }
 
-  const content = <div className="space-y-4">
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <Tabs value={geoType} onValueChange={value=>switchType(value as GeoType)}><TabsList><TabsTrigger value="domain" disabled={uploading||scanning}><IconWorld size={16}/>GeoSite</TabsTrigger><TabsTrigger value="ip" disabled={uploading||scanning}><IconServer size={16}/>GeoIP</TabsTrigger></TabsList></Tabs>
-      <div className="flex gap-2"><Button size="sm" variant="outline" disabled={uploading||scanning||loading} onClick={()=>uploadInput.current?.click()}><IconPlus size={15}/>{uploading?'Загрузка…':'Добавить базу'}</Button><Button size="sm" variant="outline" disabled={loading||scanning||uploading} onClick={()=>void loadGeoFiles()}><IconRefresh size={15}/>Обновить список</Button></div>
-      <input ref={uploadInput} type="file" accept=".dat" className="hidden" aria-label="Загрузить геобазу" onChange={event=>{const file=event.target.files?.[0];if(file)void upload(file)}}/>
+  const hasResults = currentFiles.some((file) => fileStatuses[file] && fileStatuses[file].status !== 'idle')
+  const trimmedQuery = query.trim().toLowerCase()
+  const filteredCategories = trimmedQuery
+    ? categories.filter((c) => c.name.toLowerCase().includes(trimmedQuery))
+    : categories
+  const totalPages = Math.max(1, Math.ceil(recordsTotal / 100))
+  const busy = loading || uploading || scanning
+
+  const renderStatusText = (status?: FileStatus) => {
+    if (!status || status.status === 'idle') return null
+    if (status.status === 'scanning') return <span className="text-muted-foreground text-sm">Проверяем…</span>
+    if (status.status === 'found')
+      return <span className="text-sm font-medium text-emerald-500">{status.categories.length} категорий</span>
+    if (status.status === 'error') return <span className="text-destructive text-sm">Ошибка</span>
+    return <span className="text-muted-foreground text-sm">Совпадений нет</span>
+  }
+
+  return (
+    <div className="grid grid-cols-1 gap-3 lg:min-h-[calc(100dvh-84px)] lg:grid-cols-[290px_minmax(0,1fr)] xl:grid-cols-[310px_minmax(0,1fr)]">
+      {/* Left unified catalog (Xray & Mihomo together, color-coded by core) */}
+      <aside className="border-border bg-card flex flex-col gap-4 rounded-xl border p-4">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-ui-section flex items-center gap-2 font-semibold">
+            <IconDatabase size={18} className="text-primary" />
+            Геофайлы
+          </h2>
+          <Button
+            size="sm"
+            variant="outline"
+            title="Обновить список баз"
+            aria-label="Обновить список"
+            disabled={busy}
+            onClick={() => void loadGeoFiles()}
+          >
+            <IconRefresh size={16} />
+          </Button>
+        </div>
+
+        <Button size="sm" className="w-full" disabled={busy} onClick={() => uploadInput.current?.click()}>
+          <IconPlus size={16} />
+          {uploading ? 'Загрузка…' : 'Добавить базу (.dat)'}
+        </Button>
+        <input
+          ref={uploadInput}
+          type="file"
+          accept=".dat"
+          className="hidden"
+          aria-label="Загрузить геобазу"
+          onChange={(event) => {
+            const file = event.target.files?.[0]
+            if (file) void upload(file)
+          }}
+        />
+
+        <div className="space-y-4">
+          {KINDS.map((kind) => {
+            const uniqueFiles = Array.from(new Set(CORES.flatMap((c) => catalog[c][kind])))
+            return (
+              <div key={kind} className="space-y-1.5">
+                <div className="text-muted-foreground flex items-center gap-1.5 px-1 text-xs font-medium uppercase tracking-wide">
+                  {kind === 'domain' ? <IconWorld size={15} /> : <IconServer size={15} />}
+                  <span>
+                    {LABEL[kind]} · {kind === 'domain' ? 'Домены' : 'IP-адреса'}
+                  </span>
+                </div>
+                <div className="space-y-1">
+                  {uniqueFiles.length === 0 ? (
+                    <p className="text-muted-foreground px-2 py-1.5 text-sm">Нет файлов</p>
+                  ) : (
+                    uniqueFiles.map((file) => {
+                      const available = CORES.filter((c) => catalog[c][kind].includes(file))
+                      const owner = available.includes(preferred) ? preferred : available[0]
+                      const active = !extra && geoType === kind && currentActiveFile === file
+                      return (
+                        <button
+                          key={file}
+                          disabled={busy}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => choose(active ? core : owner, kind, file)}
+                          className={cn(
+                            'flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left text-sm transition-colors',
+                            active
+                              ? 'border-primary/70 bg-primary/15 text-foreground font-medium'
+                              : 'border-transparent text-foreground/90 hover:bg-input-background',
+                          )}
+                        >
+                          <span className="min-w-0 truncate">{file}</span>
+                          <span
+                            className={cn(
+                              'shrink-0 rounded-md px-1.5 py-0.5 text-xs font-medium',
+                              coreBadgeClass([...available]),
+                            )}
+                            title={`Подходит для: ${compatibilityLabel([...available])}`}
+                          >
+                            {compatibilityShort([...available])}
+                          </span>
+                        </button>
+                      )
+                    })
+                  )}
+
+                  {kind === 'domain' && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      aria-pressed={extra === 'rules'}
+                      onClick={() => setExtra('rules')}
+                      className={cn(
+                        'flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left text-sm transition-colors',
+                        extra === 'rules'
+                          ? 'border-primary/70 bg-primary/15 text-foreground font-medium'
+                          : 'border-transparent text-foreground/90 hover:bg-input-background',
+                      )}
+                    >
+                      <span className="min-w-0 truncate">Наборы правил</span>
+                      <span className={cn('shrink-0 rounded-md px-1.5 py-0.5 text-xs font-medium', coreBadgeClass(['mihomo']))}>
+                        Mihomo
+                      </span>
+                    </button>
+                  )}
+
+                  {kind === 'ip' && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      aria-pressed={extra === 'info'}
+                      onClick={() => setExtra('info')}
+                      className={cn(
+                        'flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left text-sm transition-colors',
+                        extra === 'info'
+                          ? 'border-primary/70 bg-primary/15 text-foreground font-medium'
+                          : 'border-transparent text-foreground/90 hover:bg-input-background',
+                      )}
+                    >
+                      <span className="min-w-0 truncate">Форматы и размеры</span>
+                      <span className={cn('shrink-0 rounded-md px-1.5 py-0.5 text-xs font-medium', coreBadgeClass(['mihomo']))}>
+                        Mihomo
+                      </span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      </aside>
+
+      {/* Right workspace */}
+      {extra ? (
+        <section className="border-border bg-card min-w-0 rounded-xl border p-4">
+          {extra === 'rules' ? <MihomoGeoFiles /> : <MihomoGeodata />}
+        </section>
+      ) : (
+        currentActiveFile && (
+          <section className="border-border bg-card flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border">
+            {/* Single unified top bar: file info + ONE smart search/check bar */}
+            <div className="border-border/70 space-y-3 border-b p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-ui-section font-semibold">{currentActiveFile}</h3>
+                  <span className={cn('rounded-md px-2 py-0.5 text-xs font-medium', coreBadgeClass(activeFileCores))}>
+                    {compatibilityLabel(activeFileCores)}
+                  </span>
+                  <span className="text-muted-foreground text-sm">
+                    {categoriesLoading ? 'Загрузка…' : `Категорий: ${categories.length}`}
+                  </span>
+                </div>
+
+                {currentFiles.length > 1 && (
+                  <div className="border-border bg-input-background flex shrink-0 items-center rounded-lg border p-0.5">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setScanAll(false)}
+                      className={cn(
+                        'cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+                        !scanAll ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground',
+                      )}
+                    >
+                      Текущая база
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setScanAll(true)}
+                      className={cn(
+                        'cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+                        scanAll ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground',
+                      )}
+                    >
+                      Все ({currentFiles.length})
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative min-w-[240px] flex-1">
+                  <Input
+                    value={query}
+                    disabled={busy}
+                    aria-label="Поиск категории или проверка домена / IP"
+                    className="pr-9"
+                    onChange={(e) => setQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !scanning && query.trim()) void scan()
+                    }}
+                    placeholder={
+                      geoType === 'ip'
+                        ? 'Поиск категории или проверка IP (например, ru или 1.1.1.1)…'
+                        : 'Поиск категории или проверка домена (например, youtube или youtube.com)…'
+                    }
+                  />
+                  {query && (
+                    <button
+                      type="button"
+                      onClick={clearSearch}
+                      aria-label="Очистить поиск"
+                      className="text-muted-foreground hover:text-foreground absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer p-0.5"
+                    >
+                      <IconX size={15} />
+                    </button>
+                  )}
+                </div>
+                <Button onClick={() => void scan()} disabled={uploading || scanning || !query.trim()}>
+                  <IconSearch size={16} />
+                  {scanning ? 'Проверяем…' : 'Проверить'}
+                </Button>
+              </div>
+
+              {hasResults && (
+                <div className="border-border/60 grid gap-2 border-t pt-3 sm:grid-cols-2">
+                  {currentFiles
+                    .filter((f) => fileStatuses[f] && fileStatuses[f].status !== 'idle')
+                    .map((file) => {
+                      const status = fileStatuses[file]
+                      return (
+                        <div key={file} className="border-border/60 bg-input-background/70 space-y-2 rounded-lg border p-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate font-medium">{file}</span>
+                            {renderStatusText(status)}
+                          </div>
+                          {status.categories.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5">
+                              {status.categories.map((category) => (
+                                <button
+                                  type="button"
+                                  key={category}
+                                  className="bg-primary/15 text-primary hover:bg-primary/25 cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors"
+                                  onClick={() => copyTag(ruleTagFor(file, category))}
+                                  title="Нажмите, чтобы скопировать тег"
+                                >
+                                  {category}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })}
+                </div>
+              )}
+            </div>
+
+            {categoriesError && (
+              <p role="alert" className="text-destructive px-4 pt-3 text-sm">
+                {categoriesError}
+              </p>
+            )}
+
+            {/* Split Categories list + Records viewer */}
+            <div className="grid min-h-[480px] flex-1 grid-cols-1 lg:grid-cols-[260px_minmax(0,1fr)] xl:grid-cols-[280px_minmax(0,1fr)]">
+              {/* Categories sidebar */}
+              <div className="border-border/70 flex max-h-[300px] flex-col overflow-y-auto border-b p-2.5 lg:max-h-[calc(100vh-235px)] lg:border-r lg:border-b-0">
+                {categoriesLoading ? (
+                  <span className="text-muted-foreground p-2 text-sm">Загрузка категорий…</span>
+                ) : filteredCategories.length ? (
+                  <div className="space-y-1">
+                    {filteredCategories.map((item) => {
+                      const active = selectedCategory === item.name
+                      return (
+                        <button
+                          type="button"
+                          key={item.name}
+                          onClick={() => {
+                            setSelectedCategory(item.name)
+                            setRecordsPage(0)
+                          }}
+                          className={cn(
+                            'flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left text-sm transition-colors',
+                            active
+                              ? 'border-primary bg-primary text-primary-foreground font-medium'
+                              : 'border-transparent text-foreground hover:bg-input-background',
+                          )}
+                        >
+                          <span className="min-w-0 truncate">{item.name}</span>
+                          <span
+                            className={cn(
+                              'shrink-0 font-mono text-xs tabular-nums',
+                              active ? 'text-primary-foreground/85' : 'text-muted-foreground',
+                            )}
+                          >
+                            {item.count}
+                          </span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                ) : (
+                  <span className="text-muted-foreground p-2 text-sm">
+                    Категории по фильтру не найдены — нажмите «Проверить», чтобы поискать внутри записей
+                  </span>
+                )}
+              </div>
+
+              {/* Records viewer */}
+              <div className="flex min-w-0 flex-col">
+                {selectedCategory ? (
+                  <>
+                    <div className="border-border/60 bg-input-background/40 flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <code className="border-border bg-input-background rounded-md border px-2.5 py-1 font-mono text-sm">
+                          {ruleTagFor(currentActiveFile, selectedCategory, activeFileCores.includes('xray') ? 'xray' : 'mihomo')}
+                        </code>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() =>
+                            copyTag(
+                              ruleTagFor(
+                                currentActiveFile,
+                                selectedCategory,
+                                activeFileCores.includes('xray') ? 'xray' : 'mihomo',
+                              ),
+                            )
+                          }
+                        >
+                          <IconCopy size={14} />
+                          {activeFileCores.length >= 2 ? 'Xray' : 'Скопировать'}
+                        </Button>
+                        {activeFileCores.length >= 2 && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => copyTag(ruleTagFor(currentActiveFile, selectedCategory, 'mihomo'))}
+                            title={ruleTagFor(currentActiveFile, selectedCategory, 'mihomo')}
+                          >
+                            <IconCopy size={14} />
+                            Mihomo
+                          </Button>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2 text-sm">
+                        <span className="text-muted-foreground tabular-nums">
+                          {recordsTotal} записей · {recordsPage + 1}/{totalPages}
+                        </span>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={recordsLoading || recordsPage === 0}
+                          onClick={() => setRecordsPage((p) => p - 1)}
+                        >
+                          Назад
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={recordsLoading || (recordsPage + 1) * 100 >= recordsTotal}
+                          onClick={() => setRecordsPage((p) => p + 1)}
+                        >
+                          Далее
+                        </Button>
+                      </div>
+                    </div>
+
+                    <div className="max-h-[420px] flex-1 overflow-y-auto p-3 lg:max-h-[calc(100vh-295px)]">
+                      {recordsLoading ? (
+                        <div className="text-muted-foreground p-2 text-sm">Загрузка записей…</div>
+                      ) : records.length ? (
+                        <div className="divide-border/40 border-border/60 bg-input-background/40 divide-y rounded-lg border">
+                          {records.map((row, idx) => (
+                            <div
+                              key={`${row.kind}-${row.value}-${idx}`}
+                              className="hover:bg-input-background/80 flex items-center justify-between gap-3 px-3 py-1.5 font-mono text-sm transition-colors"
+                            >
+                              <div className="flex min-w-0 items-center gap-2.5">
+                                <span className="bg-card text-muted-foreground border-border/60 shrink-0 rounded border px-1.5 py-0.5 text-xs">
+                                  {row.kind}
+                                </span>
+                                <span className="min-w-0 truncate">{row.value}</span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => copyTag(row.value)}
+                                className="text-muted-foreground hover:text-foreground shrink-0 cursor-pointer p-1 transition-colors"
+                                title="Скопировать значение"
+                                aria-label={`Скопировать ${row.value}`}
+                              >
+                                <IconCopy size={14} />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="text-muted-foreground p-2 text-sm">Записей нет</div>
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  <div className="text-muted-foreground flex flex-1 items-center justify-center p-6 text-sm">
+                    Выберите категорию слева, чтобы посмотреть записи
+                  </div>
+                )}
+              </div>
+            </div>
+          </section>
+        )
+      )}
     </div>
-    <div className="flex gap-2"><Input value={input} aria-label="Домен или IP для проверки" onChange={e=>setInput(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!scanning)void scan()}} placeholder={geoType==='ip'?'IP-адрес':'Домен'}/><Button onClick={()=>void scan()} disabled={uploading||scanning||!input.trim()||!selectedFiles.length}><IconSearch size={16}/>{scanning?'Проверяем…':'Проверить'}</Button></div>
-    <div className="border-border bg-input-background overflow-hidden rounded-xl border">
-      <table className="w-full table-fixed text-left text-ui"><thead className="bg-card text-muted-foreground"><tr><th className="w-10 p-3"><Checkbox aria-label="Выбрать все базы" checked={allSelected} onCheckedChange={()=>setSelectedFiles(allSelected?[]:[...currentFiles])}/></th><th className="p-3 font-medium">База</th><th className="hidden w-36 p-3 font-medium sm:table-cell">Состояние</th><th className="w-28 p-3"/></tr></thead><tbody>
-      {currentFiles.map(file=><tr key={file} className="border-border border-t"><td className="px-4 py-5"><Checkbox aria-label={`Выбрать ${file}`} checked={selectedFiles.includes(file)} onCheckedChange={()=>toggleFile(file)}/></td><td className="break-all px-4 py-5 text-lg font-medium">{file}</td><td className="hidden px-4 py-5 sm:table-cell"><Badge variant="emerald">Загружена</Badge></td><td className="px-4 py-5"><Button size="sm" variant="outline" disabled={scanning||uploading} onClick={()=>setPreviewFile(file)}>Просмотр</Button></td></tr>)}
-      {!currentFiles.length&&<tr><td colSpan={4} className="text-muted-foreground p-5">{loading?'Загрузка…':'Геобазы не найдены'}</td></tr>}
-      </tbody></table>
-    </div>
-    {Object.keys(fileStatuses).some(file=>fileStatuses[file].status!=='idle')&&<section className="border-border rounded-xl border p-4"><h3 className="mb-3 text-ui-section font-medium">Результаты</h3>{Object.entries(fileStatuses).filter(([,value])=>value.status!=='idle').map(([file,status])=><div key={file} className="border-border space-y-2 border-t py-3"><div className="flex items-center justify-between gap-3"><span className="break-all font-medium">{file}</span><span className={status.status==='found'?'text-emerald-400':status.status==='error'?'text-destructive':'text-muted-foreground'}>{status.status==='scanning'?'Проверяем…':status.status==='found'?`${status.categories.length} категорий`:status.status==='error'?'Ошибка':'Совпадений нет'}</span></div><div className="flex flex-wrap gap-2">{status.categories.map(category=><button type="button" key={category} className="bg-primary/10 text-primary rounded px-2 py-1 text-xs" onClick={()=>void copyText(core==='mihomo'?`${geoType==='ip'?'geoip':'geosite'}:${category.toLowerCase()}`:`ext:${file}:${category.toLowerCase()}`).then(ok=>showToast(ok?'Категория скопирована':'Не удалось скопировать',ok?'success':'error'))}>{category}</button>)}</div></div>)}</section>}
-    <GeoFilePreview file={previewFile} kind={geoType} core={core} onClose={()=>setPreviewFile(null)}/>
-  </div>
-  if (embedded) return content
-  return <UtilityPanel open={modals.showGeoScanModal} onOpenChange={open=>{if(!open)close()}} title="Геофайлы" description="Базы доменов и IP">{content}</UtilityPanel>
+  )
 }
