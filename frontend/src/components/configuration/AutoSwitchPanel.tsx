@@ -1,15 +1,17 @@
 import { useEffect, useState } from 'react'
 import {
   IconArrowBackUp,
-  IconCheck,
+  IconArrowRight,
+  IconEdit,
   IconPlus,
-  IconPower,
   IconRefresh,
+  IconRouter,
   IconShieldCheck,
   IconTrash,
   IconWorld,
 } from '@tabler/icons-react'
 import { Button } from '@/components/ui/button'
+import { Switch } from '@/components/ui/switch'
 import { ProtocolName } from '@/components/configuration/ProtocolName'
 import { apiCall } from '@/lib/api'
 import { useAppActions } from '@/lib/store'
@@ -43,10 +45,6 @@ type Data = {
   }
 }
 
-type DomainsView = 'columns' | 'table'
-
-const VIEW_KEY = 'xkeen_autoswitch_domains_view'
-
 const TARGETS: Array<{ id: Settings['target']; label: string }> = [
   { id: 'csqtt', label: 'CSQTT' },
   { id: 'wdtt-plus', label: 'WDTT Plus' },
@@ -62,9 +60,9 @@ const INTERVAL_PRESETS = [
 const phases: Record<string, string> = {
   waiting: 'Ожидание',
   disabled: 'Выключено',
-  monitoring: 'Обычный доступ',
+  monitoring: 'Белые списки не активны',
   suspected: 'Возможен режим БС',
-  fallback: 'Резерв активен',
+  fallback: 'Введены белые списки',
   uncertain: 'Доступ нестабилен',
   error: 'Нужна проверка',
 }
@@ -77,7 +75,16 @@ const host = (url: string) => {
   }
 }
 
-const formatTime = (value?: number) =>
+const formatShortTime = (value?: number) =>
+  value
+    ? new Date(value * 1000).toLocaleTimeString('ru-RU', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      })
+    : 'Не проверялось'
+
+const formatFullTime = (value?: number) =>
   value
     ? new Date(value * 1000)
         .toLocaleString('ru-RU', {
@@ -98,86 +105,17 @@ function avgLatency(rows?: Probe[]) {
   return `~${avg} мс`
 }
 
-function DomainsEditor({
-  draft,
-  busy,
-  edit,
-}: {
-  draft: Settings
-  busy: string
-  edit: (patch: Partial<Settings>) => void
-}) {
-  return (
-    <div className="grid gap-4 sm:grid-cols-2">
-      {(['foreignUrls', 'whitelistUrls'] as const).map((key) => (
-        <fieldset key={key} className="min-w-0">
-          <legend className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-            {key === 'foreignUrls' ? 'Зарубежные (EU)' : 'Белый список (РФ)'}
-          </legend>
-          <div className="space-y-2">
-            {draft[key].map((url, index) => (
-              <div key={index} className="flex items-center gap-2 rounded-lg border border-border/70 bg-input-background px-2.5 focus-within:border-ring">
-                <input
-                  aria-label={`${key === 'foreignUrls' ? 'EU' : 'РФ'} ${index + 1}`}
-                  className="h-9 min-w-0 w-full border-0 bg-transparent text-sm font-normal outline-none disabled:opacity-50"
-                  value={url}
-                  placeholder="https://example.com/"
-                  type="url"
-                  spellCheck={false}
-                  autoCapitalize="none"
-                  disabled={!!busy}
-                  onChange={(e) => edit({ [key]: draft[key].map((value, i) => (i === index ? e.target.value : value)) })}
-                />
-                {key === 'whitelistUrls' && draft[key].length > 1 && (
-                  <Button
-                    size="icon-xs"
-                    variant="ghost"
-                    aria-label={`Удалить РФ ${index + 1}`}
-                    disabled={!!busy}
-                    onClick={() => edit({ whitelistUrls: draft.whitelistUrls.filter((_, i) => i !== index) })}
-                  >
-                    <IconTrash size={15} />
-                  </Button>
-                )}
-              </div>
-            ))}
-            {key === 'whitelistUrls' && draft.whitelistUrls.length < 6 && (
-              <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => edit({ whitelistUrls: [...draft.whitelistUrls, ''] })}>
-                <IconPlus size={15} /> Добавить домен
-              </Button>
-            )}
-          </div>
-        </fieldset>
-      ))}
-    </div>
-  )
-}
-
 export function AutoSwitchPanel() {
   const { showToast } = useAppActions()
-  const [domainsView, setDomainsView] = useState<DomainsView>(() => {
-    try {
-      const saved = window.localStorage.getItem(VIEW_KEY)
-      return saved === 'table' ? 'table' : 'columns'
-    } catch {
-      return 'columns'
-    }
-  })
   const [data, setData] = useState<Data | null>(null)
   const [draft, setDraft] = useState<Settings | null>(null)
   const [dirty, setDirty] = useState(false)
   const [busy, setBusy] = useState('')
-  const [showDomains, setShowDomains] = useState(false)
+  const [editingGroup, setEditingGroup] = useState<null | 'foreignUrls' | 'whitelistUrls'>(null)
   const [customInterval, setCustomInterval] = useState(false)
   const [customHours, setCustomHours] = useState('1')
   const [loadError, setLoadError] = useState('')
-
-  const switchView = (next: DomainsView) => {
-    setDomainsView(next)
-    try {
-      window.localStorage.setItem(VIEW_KEY, next)
-    } catch {}
-  }
+  const [actionError, setActionError] = useState('')
 
   const refresh = async (reset = false) => {
     const result = await apiCall<Data>('GET', 'autoswitch', undefined, { timeoutMs: 6000 })
@@ -187,6 +125,7 @@ export function AutoSwitchPanel() {
     if (reset) {
       setDraft(result.settings)
       setDirty(false)
+      setEditingGroup(null)
     }
   }
 
@@ -226,6 +165,7 @@ export function AutoSwitchPanel() {
       return
     }
     setBusy(action)
+    setActionError('')
     try {
       const result = await apiCall<{ success: boolean; error?: string }>(
         action === 'save' ? 'PUT' : 'POST',
@@ -243,7 +183,12 @@ export function AutoSwitchPanel() {
             : 'Проверка завершена. Маршруты не изменялись',
       )
     } catch (e) {
-      showToast(e instanceof Error ? e.message : 'Ошибка автопереключения', 'error')
+      const raw = e instanceof Error ? e.message : 'Ошибка автопереключения'
+      const msg = raw.includes('os error 2')
+        ? 'Сначала установите ядро (Xray/Mihomo) и конфиг маршрутизации'
+        : raw
+      setActionError(msg)
+      showToast(msg, 'error')
     } finally {
       setBusy('')
     }
@@ -267,124 +212,101 @@ export function AutoSwitchPanel() {
             : data.status.phase || 'monitoring'
 
   const statusTone =
-    phase === 'disabled'
+    phase === 'disabled' || phase === 'waiting'
       ? 'bg-muted text-muted-foreground'
       : phase === 'monitoring'
-        ? 'bg-emerald-500/15 text-emerald-500'
+        ? 'bg-sky-500/15 text-sky-600 dark:text-sky-400'
         : phase === 'error'
           ? 'bg-destructive/15 text-destructive'
-          : 'bg-amber-500/15 text-amber-500'
+          : 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
 
-  const card = 'rounded-xl border border-border/70 bg-card p-4'
+  const isXray = data.core === 'xray'
+  const coreLabel = isXray ? 'Xray' : 'Mihomo'
+  const coreBadgeClass = isXray
+    ? 'border-sky-500/35 bg-sky-500/15 text-sky-700 dark:text-sky-400'
+    : 'border-violet-500/35 bg-violet-500/15 text-violet-700 dark:text-violet-300'
+  const coreBoxActiveClass = isXray
+    ? 'border-sky-500/40 bg-sky-500/10'
+    : 'border-violet-500/40 bg-violet-500/10'
+
+  const reserveRows = data.status.reserve
+  const reserveOk = reserveRows?.some((r) => r.ok) ?? false
+  const reserveTested = Boolean(reserveRows && reserveRows.length > 0)
+  const reserveLatency = avgLatency(reserveRows)
+
+  const failures = data.status.failures ?? 0
+  const recoveries = data.status.recoveries ?? 0
+  const transitionHint =
+    !enabled
+      ? ''
+      : active && recoveries > 0
+        ? `Восстановление: ${recoveries}`
+        : !active && failures > 0
+          ? `Сбоев подряд: ${failures}`
+          : ''
+
+  const card = 'rounded-xl border border-border/70 bg-card p-3.5'
   const input =
-    'bg-input-background border-input h-9 min-w-0 rounded-lg border px-2.5 text-sm font-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50'
+    'bg-input-background border-input h-8 min-w-0 rounded-lg border px-2.5 text-sm font-normal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50'
   const presetSeconds = INTERVAL_PRESETS.map((p) => p.seconds)
   const isCustomInterval = customInterval || !presetSeconds.includes(draft.intervalSeconds)
-
-  const saveBar = dirty && (
-    <div className="flex items-center gap-2">
-      <Button
-        size="sm"
-        variant="ghost"
-        disabled={!!busy}
-        onClick={() => {
-          setCustomInterval(false)
-          void refresh(true)
-        }}
-      >
-        Отменить
-      </Button>
-      <Button size="sm" disabled={!!busy} onClick={() => void act('save')}>
-        Сохранить
-      </Button>
-    </div>
-  )
 
   const foreignOk = data.status.foreign?.filter((r) => r.ok).length ?? 0
   const whitelistOk = data.status.whitelist?.filter((r) => r.ok).length ?? 0
 
   const groups = [
     {
-      key: 'eu' as const,
+      key: 'foreignUrls' as const,
       title: 'Зарубежные (EU)',
-      short: 'EU',
       icon: IconWorld,
       urls: data.settings.foreignUrls,
+      draftUrls: draft.foreignUrls,
       rows: data.status.foreign,
       ok: foreignOk,
+      canAddRemove: false,
     },
     {
-      key: 'ru' as const,
+      key: 'whitelistUrls' as const,
       title: 'Белый список (РФ)',
-      short: 'РФ',
       icon: IconShieldCheck,
       urls: data.settings.whitelistUrls,
+      draftUrls: draft.whitelistUrls,
       rows: data.status.whitelist,
       ok: whitelistOk,
+      canAddRemove: true,
     },
   ]
 
-  const allTableRows = groups.flatMap((group) =>
-    group.urls.map((url) => ({
-      url,
-      group: group.short,
-      res: group.rows?.find((r) => r.url === url),
-    })),
-  )
-
   return (
     <div className="space-y-3 text-ui">
-      {(loadError || data.status.error || data.snapshotError) && (
-        <p role="alert" className="text-destructive rounded-xl border border-destructive/25 bg-destructive/5 px-4 py-3 text-sm">
-          {loadError || data.snapshotError || data.status.error}
+      {(actionError || loadError || data.status.error || data.snapshotError) && (
+        <p role="alert" className="text-destructive rounded-xl border border-destructive/25 bg-destructive/5 px-4 py-2.5 text-sm">
+          {actionError || loadError || data.snapshotError || data.status.error}
         </p>
       )}
 
-      <div className="grid gap-3 lg:min-h-[calc(100dvh-84px)] lg:grid-cols-[380px_minmax(0,1fr)]">
-        {/* Left Control Deck */}
-        <aside className={cn(card, 'flex flex-col justify-between gap-4')}>
-          <div className="space-y-4">
-            <button
-              type="button"
+      {/* Top Control + Compact Route Flow */}
+      <section className={cn(card, 'space-y-3')}>
+        <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-border/60 pb-3">
+          <div className="flex items-center gap-2.5">
+            <Switch
+              checked={enabled}
               disabled={!!busy}
-              aria-pressed={enabled}
               aria-label="Переключить автопереключение"
-              onClick={() => void act('save', !enabled)}
-              className={cn(
-                'flex min-h-[84px] w-full cursor-pointer items-center gap-3.5 rounded-xl border px-4 py-3 text-left transition-all disabled:cursor-not-allowed disabled:opacity-60',
-                enabled
-                  ? active
-                    ? 'border-amber-500/50 bg-amber-500/10 hover:bg-amber-500/15'
-                    : 'border-emerald-500/50 bg-emerald-500/10 hover:bg-emerald-500/15'
-                  : 'border-border/80 bg-input-background/80 hover:border-border hover:bg-input-background',
-              )}
-            >
-              <span
-                className={cn(
-                  'flex size-12 shrink-0 items-center justify-center rounded-full border transition-colors',
-                  enabled
-                    ? active
-                      ? 'border-amber-500/40 bg-amber-500/20 text-amber-500'
-                      : 'border-emerald-500/40 bg-emerald-500/20 text-emerald-500'
-                    : 'border-border bg-card text-muted-foreground',
-                )}
-              >
-                <IconPower size={24} />
-              </span>
-              <div className="min-w-0 flex-1">
-                <div className="text-base font-semibold leading-tight text-foreground">
-                  {enabled ? 'Включено' : 'Выключено'}
-                </div>
-                <span className={cn('mt-1 inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium', statusTone)}>
-                  <span className="size-1.5 rounded-full bg-current" />
-                  {phases[phase]}
-                </span>
-              </div>
-            </button>
+              className={cn(active && 'data-checked:bg-amber-500')}
+              onCheckedChange={(checked) => void act('save', checked)}
+            />
+            <h3 className="text-ui-section font-semibold">Автопереключение</h3>
+          </div>
 
-            <div className="space-y-2 border-t border-border/60 pt-3">
-              <div className="text-muted-foreground text-sm">Резервный канал</div>
-              <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Резервный выход">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex items-center gap-1.5">
+              <span className="text-muted-foreground text-xs font-medium">Резерв:</span>
+              <div
+                role="radiogroup"
+                aria-label="Резервный канал"
+                className="border-border/70 bg-input-background inline-flex items-center gap-0.5 rounded-lg border p-0.5"
+              >
                 {TARGETS.map((item) => {
                   const selected = draft.target === item.id
                   return (
@@ -396,273 +318,347 @@ export function AutoSwitchPanel() {
                       disabled={!!busy || active}
                       onClick={() => edit({ target: item.id })}
                       className={cn(
-                        'flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left transition-all disabled:cursor-not-allowed disabled:opacity-60',
-                        selected
-                          ? 'border-primary/60 bg-primary/10'
-                          : 'border-border/70 bg-input-background/60 hover:border-border hover:bg-input-background',
+                        'inline-flex cursor-pointer items-center rounded-md px-2 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60',
+                        selected ? 'bg-card text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground',
                       )}
                     >
-                      <span className="flex min-w-0 items-center truncate text-sm font-semibold text-foreground">
-                        <ProtocolName name={item.label} />
-                      </span>
-                      <span
-                        className={cn(
-                          'flex size-5 shrink-0 items-center justify-center rounded-full border',
-                          selected ? 'border-primary bg-primary text-primary-foreground' : 'border-border/80 bg-transparent text-transparent',
-                        )}
-                      >
-                        <IconCheck size={12} />
-                      </span>
+                      <ProtocolName name={item.label} />
                     </button>
                   )
                 })}
               </div>
+              {reserveTested && (
+                <span
+                  title="Проверка резервного канала"
+                  className={cn(
+                    'font-mono text-xs tabular-nums',
+                    reserveOk ? 'text-sky-600 dark:text-sky-400' : 'text-destructive',
+                  )}
+                >
+                  {reserveOk ? reserveLatency : 'нет ответа'}
+                </span>
+              )}
             </div>
 
-            <div className="space-y-2 border-t border-border/60 pt-3">
-              <div className="text-muted-foreground text-sm">Интервал проверки</div>
-              <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Интервал проверки">
+            <div className="flex items-center gap-1.5">
+              <span className="text-muted-foreground text-xs font-medium">Автопроверка:</span>
+              <div
+                className="border-border/70 bg-input-background inline-flex flex-wrap items-center gap-0.5 rounded-lg border p-0.5"
+                role="group"
+                aria-label="Интервал автопроверки"
+              >
                 {INTERVAL_PRESETS.map((preset) => {
                   const selected = !isCustomInterval && draft.intervalSeconds === preset.seconds
                   return (
-                    <Button
+                    <button
                       key={preset.seconds}
                       type="button"
-                      size="sm"
                       disabled={!!busy}
-                      variant={selected ? 'default' : 'outline'}
                       onClick={() => {
                         setCustomInterval(false)
                         edit({ intervalSeconds: preset.seconds })
                       }}
+                      className={cn(
+                        'cursor-pointer rounded-md px-2 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50',
+                        selected ? 'bg-card text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground',
+                      )}
                     >
                       {preset.label}
-                    </Button>
+                    </button>
                   )
                 })}
-                <Button
+                <button
                   type="button"
-                  size="sm"
                   disabled={!!busy}
-                  variant={isCustomInterval ? 'default' : 'outline'}
                   onClick={() => {
                     setCustomInterval(true)
                     const hours = draft.intervalSeconds % 3600 === 0 && draft.intervalSeconds >= 3600 ? draft.intervalSeconds / 3600 : 1
                     setCustomHours(String(hours))
                     edit({ intervalSeconds: hours * 3600 })
                   }}
+                  className={cn(
+                    'cursor-pointer rounded-md px-2 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50',
+                    isCustomInterval ? 'bg-card text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground',
+                  )}
                 >
                   Свой
-                </Button>
-                {isCustomInterval && (
-                  <div className="flex items-center gap-1.5 pl-1">
-                    <input
-                      type="number"
-                      min={1}
-                      max={744}
-                      step={1}
-                      aria-label="Интервал в целых часах"
-                      className={cn(input, 'w-16')}
-                      value={customInterval ? customHours : Math.max(1, Math.round(draft.intervalSeconds / 3600))}
-                      disabled={!!busy}
-                      onChange={(e) => {
-                        setCustomInterval(true)
-                        setCustomHours(e.target.value)
-                        const hours = Number(e.target.value)
-                        if (Number.isInteger(hours) && hours >= 1 && hours <= 744) {
-                          edit({ intervalSeconds: hours * 3600 })
-                        }
-                      }}
-                    />
-                    <span className="text-muted-foreground text-sm">ч</span>
-                  </div>
-                )}
+                </button>
               </div>
             </div>
 
-            {saveBar}
-          </div>
-
-          <div className="space-y-2.5 border-t border-border/60 pt-3">
-            <div className="grid grid-cols-2 gap-2">
-              <Button size="sm" disabled={!!busy || dirty} onClick={() => void act('check')}>
-                <IconRefresh size={15} className={cn(busy === 'check' && 'animate-spin')} />
-                {busy === 'check' ? 'Проверяем…' : 'Проверить'}
-              </Button>
-              <Button size="sm" variant="outline" aria-expanded={showDomains} onClick={() => setShowDomains((v) => !v)}>
-                <IconWorld size={15} />
-                Домены
-              </Button>
-              {active && (
-                <Button className="col-span-2" size="sm" variant="outline" disabled={!!busy} onClick={() => void act('restore')}>
-                  <IconArrowBackUp size={15} />
-                  Вернуть обычные маршруты
-                </Button>
-              )}
-            </div>
-            <div className="text-muted-foreground flex items-center justify-between text-xs">
-              <span>Ядро: {data.core === 'xray' ? 'Xray' : 'Mihomo'}</span>
-              <span>{formatTime(data.status.lastChecked)}</span>
-            </div>
-          </div>
-        </aside>
-
-        {/* Right Panel */}
-        <div className="flex min-w-0 flex-col gap-3">
-          {showDomains && (
-            <section className={card}>
-              <DomainsEditor draft={draft} busy={busy} edit={edit} />
-            </section>
-          )}
-
-          <section className={cn(card, 'flex flex-1 flex-col space-y-4')}>
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 pb-3">
-              <div>
-                <h3 className="text-ui-section font-semibold">Проверка доступности</h3>
-                <div className="text-muted-foreground mt-0.5 text-xs">
-                  {active ? 'Активен резервный канал' : 'Обычные маршруты'} · EU {foreignOk}/{data.settings.foreignUrls.length} · РФ {whitelistOk}/{data.settings.whitelistUrls.length}
-                </div>
-              </div>
-
-              <div
-                role="tablist"
-                aria-label="Вид списка доменов"
-                className="border-border/70 bg-input-background inline-flex gap-1 rounded-lg border p-1"
-              >
-                <Button
-                  role="tab"
-                  size="sm"
-                  aria-selected={domainsView === 'columns'}
-                  variant={domainsView === 'columns' ? 'default' : 'ghost'}
-                  onClick={() => switchView('columns')}
-                >
-                  Колонки
-                </Button>
-                <Button
-                  role="tab"
-                  size="sm"
-                  aria-selected={domainsView === 'table'}
-                  variant={domainsView === 'table' ? 'default' : 'ghost'}
-                  onClick={() => switchView('table')}
-                >
-                  Таблица
-                </Button>
-              </div>
-            </div>
-
-            {domainsView === 'columns' ? (
-              <div className="grid gap-6 md:grid-cols-2">
-                {groups.map((group) => {
-                  const Icon = group.icon
-                  return (
-                    <div key={group.key} className="min-w-0 space-y-3">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 font-semibold">
-                          <Icon size={17} className="text-muted-foreground" />
-                          <span>{group.title}</span>
-                        </div>
-                        <div className="flex items-center gap-2 font-mono text-sm tabular-nums">
-                          <span className="text-muted-foreground">{avgLatency(group.rows)}</span>
-                          <span className="font-semibold text-emerald-500">
-                            {group.ok}/{group.urls.length}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${Math.max(1, group.urls.length)}, minmax(0, 1fr))` }}>
-                        {group.urls.map((url) => {
-                          const res = group.rows?.find((r) => r.url === url)
-                          return (
-                            <div
-                              key={url}
-                              title={`${host(url)}: ${!res ? 'ожидание' : res.ok ? `${res.ms} мс` : 'ошибка'}`}
-                              className={cn('h-1.5 rounded-full', !res ? 'bg-muted' : res.ok ? 'bg-emerald-500' : 'bg-destructive')}
-                            />
-                          )
-                        })}
-                      </div>
-
-                      <div className="divide-y divide-border/50">
-                        {group.urls.map((url) => {
-                          const res = group.rows?.find((r) => r.url === url)
-                          return (
-                            <div key={url} className="flex items-center justify-between gap-3 py-2.5 first:pt-1 last:pb-0">
-                              <div className="flex min-w-0 items-center gap-2.5">
-                                <span
-                                  className={cn(
-                                    'size-2 shrink-0 rounded-full',
-                                    !res ? 'bg-muted-foreground/40' : res.ok ? 'bg-emerald-500' : 'bg-destructive',
-                                  )}
-                                />
-                                <span className="truncate text-base" title={url}>
-                                  {host(url)}
-                                </span>
-                              </div>
-                              <span
-                                className={cn(
-                                  'shrink-0 font-mono text-sm tabular-nums',
-                                  !res ? 'text-muted-foreground' : res.ok ? 'text-emerald-500' : 'text-destructive',
-                                )}
-                              >
-                                {!res ? 'ожидание' : res.ok ? `${res.ms} мс` : res.code ? `HTTP ${res.code}` : 'нет ответа'}
-                              </span>
-                            </div>
-                          )
-                        })}
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
-            ) : (
-              <div className="border-border/70 bg-input-background/40 overflow-hidden rounded-lg border">
-                <table className="w-full text-left text-ui">
-                  <thead className="bg-card/80 text-muted-foreground text-xs uppercase tracking-wide">
-                    <tr>
-                      <th className="px-4 py-2.5 font-medium">Домен</th>
-                      <th className="w-24 px-3 py-2.5 font-medium">Группа</th>
-                      <th className="w-36 px-3 py-2.5 font-medium">Статус</th>
-                      <th className="w-28 px-4 py-2.5 text-right font-medium">Отклик</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border/50">
-                    {allTableRows.map(({ url, group, res }) => (
-                      <tr key={`${group}-${url}`}>
-                        <td className="px-4 py-2.5 font-medium">{host(url)}</td>
-                        <td className="px-3 py-2.5">
-                          <span className="bg-card border-border/70 inline-flex rounded border px-2 py-0.5 text-xs font-medium text-muted-foreground">
-                            {group}
-                          </span>
-                        </td>
-                        <td className="px-3 py-2.5">
-                          <span className="inline-flex items-center gap-2 text-sm">
-                            <span
-                              className={cn(
-                                'size-2 shrink-0 rounded-full',
-                                !res ? 'bg-muted-foreground/40' : res.ok ? 'bg-emerald-500' : 'bg-destructive',
-                              )}
-                            />
-                            <span className={!res ? 'text-muted-foreground' : res.ok ? 'text-foreground' : 'text-destructive'}>
-                              {!res ? 'Ожидание' : res.ok ? 'Доступен' : 'Ошибка'}
-                            </span>
-                          </span>
-                        </td>
-                        <td
-                          className={cn(
-                            'px-4 py-2.5 text-right font-mono text-sm tabular-nums',
-                            !res ? 'text-muted-foreground' : res.ok ? 'text-emerald-500' : 'text-destructive',
-                          )}
-                        >
-                          {!res ? '—' : res.ok ? `${res.ms} мс` : res.code ? `HTTP ${res.code}` : 'нет'}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+            {isCustomInterval && (
+              <div className="flex items-center gap-1">
+                <input
+                  type="number"
+                  min={1}
+                  max={744}
+                  step={1}
+                  aria-label="Интервал в целых часах"
+                  className={cn(input, 'w-14')}
+                  value={customInterval ? customHours : Math.max(1, Math.round(draft.intervalSeconds / 3600))}
+                  disabled={!!busy}
+                  onChange={(e) => {
+                    setCustomInterval(true)
+                    setCustomHours(e.target.value)
+                    const hours = Number(e.target.value)
+                    if (Number.isInteger(hours) && hours >= 1 && hours <= 744) {
+                      edit({ intervalSeconds: hours * 3600 })
+                    }
+                  }}
+                />
+                <span className="text-muted-foreground text-xs">ч</span>
               </div>
             )}
-          </section>
+
+            {dirty && (
+              <div className="flex items-center gap-1.5">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={!!busy}
+                  onClick={() => {
+                    setCustomInterval(false)
+                    void refresh(true)
+                  }}
+                >
+                  Отменить
+                </Button>
+                <Button size="sm" disabled={!!busy} onClick={() => void act('save')}>
+                  Сохранить
+                </Button>
+              </div>
+            )}
+
+            {active && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="border-amber-500/40 bg-amber-500/10 text-amber-600 hover:bg-amber-500/15 dark:text-amber-400"
+                disabled={!!busy}
+                onClick={() => void act('restore')}
+              >
+                <IconArrowBackUp size={15} />
+                Вернуть
+              </Button>
+            )}
+
+            <Button
+              size="sm"
+              disabled={!!busy || dirty}
+              title="Проверить доступность без смены маршрутов"
+              onClick={() => void act('check')}
+            >
+              <IconRefresh size={15} className={cn(busy === 'check' && 'animate-spin')} />
+              {busy === 'check' ? 'Проверяем…' : 'Проверить'}
+            </Button>
+          </div>
         </div>
+
+        {/* Compact Horizontal Flow Strip */}
+        <div className="flex flex-wrap items-center gap-2">
+          {/* 1. Роутер */}
+          <div
+            title={`Последняя проверка: ${formatFullTime(data.status.lastChecked)}`}
+            className={cn(
+              'flex items-center gap-2 rounded-lg border border-border/70 bg-input-background/70 px-3 py-2 transition-opacity',
+              !enabled && !active && 'opacity-60',
+            )}
+          >
+            <IconRouter size={16} className="text-muted-foreground shrink-0" />
+            <span className="text-sm font-medium text-foreground">Роутер</span>
+            <span className="text-muted-foreground font-mono text-xs tabular-nums">
+              {formatShortTime(data.status.lastChecked)}
+            </span>
+          </div>
+
+          <IconArrowRight size={15} className="text-muted-foreground/60 hidden shrink-0 sm:block" />
+
+          {/* 2. Статус БС */}
+          <div
+            className={cn(
+              'flex items-center gap-2 rounded-lg border px-3 py-2 transition-colors',
+              active
+                ? 'border-amber-500/45 bg-amber-500/10'
+                : phase === 'monitoring'
+                  ? 'border-sky-500/35 bg-sky-500/5'
+                  : 'border-border/70 bg-input-background/70',
+            )}
+          >
+            <span className={cn('inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium', statusTone)}>
+              <span className="size-1.5 rounded-full bg-current" />
+              {phases[phase]}
+            </span>
+            {transitionHint && <span className="text-muted-foreground text-xs font-medium">{transitionHint}</span>}
+          </div>
+
+          <IconArrowRight size={15} className="text-muted-foreground/60 hidden shrink-0 sm:block" />
+
+          {/* 3. Что реально работает прямо сейчас (только ОДИН активный узел) */}
+          {active ? (
+            <div className="flex items-center gap-2 rounded-lg border border-amber-500/45 bg-amber-500/10 px-3 py-1.5">
+              <span className="inline-flex items-center rounded-md border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-xs font-semibold text-amber-600 dark:text-amber-300">
+                <ProtocolName name={TARGETS.find((t) => t.id === data.settings.target)?.label || 'CSQTT'} />
+              </span>
+              <span className="text-amber-600 dark:text-amber-400 text-xs font-medium">Работает сейчас</span>
+            </div>
+          ) : (
+            <div className={cn('flex items-center gap-2 rounded-lg border px-3 py-1.5', coreBoxActiveClass)}>
+              <span className={cn('inline-flex items-center rounded-md border px-2 py-0.5 text-xs font-semibold', coreBadgeClass)}>
+                {coreLabel}
+              </span>
+              <span className="text-sky-600 dark:text-sky-400 text-xs font-medium">Работает сейчас</span>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* Full-width 2-Column Domains with Inline Editing */}
+      <div className="grid gap-3 md:grid-cols-2">
+        {groups.map((group) => {
+          const Icon = group.icon
+          const isEditing = editingGroup === group.key
+          const allOk = group.ok === group.urls.length && group.urls.length > 0
+
+          return (
+            <section key={group.key} className={cn(card, 'flex min-w-0 flex-col space-y-3')}>
+              <div className="flex items-center justify-between gap-2 border-b border-border/60 pb-2.5">
+                <div className="flex min-w-0 items-center gap-2">
+                  <Icon size={16} className="text-muted-foreground shrink-0" />
+                  <h4 className="truncate text-sm font-semibold">{group.title}</h4>
+                  <span
+                    className={cn(
+                      'font-mono text-xs font-semibold tabular-nums',
+                      !data.status.lastChecked ? 'text-muted-foreground' : allOk ? 'text-sky-600 dark:text-sky-400' : 'text-amber-600 dark:text-amber-400',
+                    )}
+                  >
+                    {group.ok}/{group.urls.length}
+                  </span>
+                  <span className="text-muted-foreground font-mono text-xs tabular-nums">{avgLatency(group.rows)}</span>
+                </div>
+
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 px-2 text-xs"
+                  disabled={!!busy}
+                  onClick={() => setEditingGroup(isEditing ? null : group.key)}
+                >
+                  <IconEdit size={14} />
+                  {isEditing ? 'Готово' : 'Изменить'}
+                </Button>
+              </div>
+
+              {!isEditing ? (
+                <>
+                  <div
+                    className="grid gap-1"
+                    style={{ gridTemplateColumns: `repeat(${Math.max(1, group.urls.length)}, minmax(0, 1fr))` }}
+                  >
+                    {group.urls.map((url) => {
+                      const res = group.rows?.find((r) => r.url === url)
+                      return (
+                        <div
+                          key={url}
+                          title={`${host(url)}: ${!res ? 'ожидание' : res.ok ? `${res.ms} мс` : 'ошибка'}`}
+                          className={cn(
+                            'h-1 rounded-full',
+                            !res ? 'bg-muted' : res.ok ? 'bg-sky-500' : 'bg-destructive',
+                          )}
+                        />
+                      )
+                    })}
+                  </div>
+
+                  <div className="divide-y divide-border/50">
+                    {group.urls.map((url) => {
+                      const res = group.rows?.find((r) => r.url === url)
+                      return (
+                        <div key={url} className="flex items-center justify-between gap-3 py-2 first:pt-0.5 last:pb-0">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span
+                              className={cn(
+                                'size-1.5 shrink-0 rounded-full',
+                                !res ? 'bg-muted-foreground/40' : res.ok ? 'bg-sky-500' : 'bg-destructive',
+                              )}
+                            />
+                            <span className="truncate text-sm" title={url}>
+                              {host(url)}
+                            </span>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-2.5 font-mono text-xs tabular-nums">
+                            {res?.ok && res.code ? (
+                              <span className="text-muted-foreground">HTTP {res.code}</span>
+                            ) : null}
+                            <span
+                              className={cn(
+                                'min-w-[50px] text-right',
+                                !res ? 'text-muted-foreground' : res.ok ? 'text-sky-600 dark:text-sky-400' : 'text-destructive',
+                              )}
+                            >
+                              {!res ? '—' : res.ok ? `${res.ms} мс` : res.code ? `HTTP ${res.code}` : 'нет ответа'}
+                            </span>
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </>
+              ) : (
+                <div className="space-y-2">
+                  {group.draftUrls.map((url, index) => (
+                    <div
+                      key={index}
+                      className="flex items-center gap-1.5 rounded-lg border border-border/70 bg-input-background px-2.5 focus-within:border-ring"
+                    >
+                      <input
+                        aria-label={`${group.title} ${index + 1}`}
+                        className="h-8 min-w-0 w-full border-0 bg-transparent text-sm font-normal outline-none disabled:opacity-50"
+                        value={url}
+                        placeholder="https://example.com/"
+                        type="url"
+                        spellCheck={false}
+                        autoCapitalize="none"
+                        disabled={!!busy}
+                        onChange={(e) =>
+                          edit({
+                            [group.key]: group.draftUrls.map((val, i) => (i === index ? e.target.value : val)),
+                          })
+                        }
+                      />
+                      {group.canAddRemove && group.draftUrls.length > 1 && (
+                        <Button
+                          size="icon-xs"
+                          variant="ghost"
+                          aria-label={`Удалить ${group.title} ${index + 1}`}
+                          disabled={!!busy}
+                          onClick={() =>
+                            edit({
+                              [group.key]: group.draftUrls.filter((_, i) => i !== index),
+                            })
+                          }
+                        >
+                          <IconTrash size={14} />
+                        </Button>
+                      )}
+                    </div>
+                  ))}
+                  {group.canAddRemove && group.draftUrls.length < 6 && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 px-2 text-xs"
+                      disabled={!!busy}
+                      onClick={() => edit({ [group.key]: [...group.draftUrls, ''] })}
+                    >
+                      <IconPlus size={14} />
+                      Добавить домен
+                    </Button>
+                  )}
+                </div>
+              )}
+            </section>
+          )
+        })}
       </div>
     </div>
   )
