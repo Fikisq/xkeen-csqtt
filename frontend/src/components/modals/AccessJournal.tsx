@@ -31,24 +31,39 @@ export function AccessJournal() {
 
   useEffect(() => { void refresh() }, [])
 
-  return <div className="space-y-3 py-3">
-    <div className="flex items-start justify-between gap-3">
-      <div>
-        <p className="font-medium">Входы в веб-панель и SSH</p>
-        <p className="text-muted-foreground text-xs">Внешний IP означает адрес источника вне локальной сети. SSH берётся из текущего системного журнала Keenetic; старые записи могут исчезнуть.</p>
-      </div>
-      <Button variant="outline" size="sm" disabled={loading} onClick={() => void refresh()}>Обновить</Button>
-    </div>
-    {error && <p className="text-destructive text-sm">{error}</p>}
-    {!error && events.length === 0 && <p className="text-muted-foreground text-sm">Записей пока нет.</p>}
-    <div className="space-y-2">
-      {events.map((event, index) => <div key={`${event.source}-${event.time}-${event.ip}-${index}`} className="bg-card flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-sm">
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-2.5">
+      <div className="flex items-start justify-between gap-3">
         <div>
-          <span className="font-medium">{event.source}</span> · {event.result}
-          <div className="text-muted-foreground text-xs">{event.time} · {event.ip}</div>
+          <p className="text-sm font-medium">Входы в веб-панель и SSH</p>
+          <p className="text-muted-foreground text-xs">
+            Внешний IP — адрес вне локальной сети. SSH берётся из текущего системного журнала.
+          </p>
         </div>
-        {event.external && <span className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-xs text-amber-600 dark:text-amber-400">Внешний IP</span>}
-      </div>)}
+        <Button variant="outline" size="sm" disabled={loading} onClick={() => void refresh()}>
+          Обновить
+        </Button>
+      </div>
+      {error && <p className="text-destructive text-sm">{error}</p>}
+      {!error && events.length === 0 && <p className="text-muted-foreground text-sm">Записей пока нет.</p>}
+      <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-1">
+        {events.map((event, index) => (
+          <div
+            key={`${event.source}-${event.time}-${event.ip}-${index}`}
+            className="border-border/70 bg-input-background/50 flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-sm"
+          >
+            <div>
+              <span className="font-medium">{event.source}</span> · {event.result}
+              <div className="text-muted-foreground font-mono text-xs">{event.time} · {event.ip}</div>
+            </div>
+            {event.external && (
+              <span className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-xs text-amber-400">
+                Внешний IP
+              </span>
+            )}
+          </div>
+        ))}
+      </div>
     </div>
-  </div>
+  )
 }

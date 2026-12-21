@@ -211,21 +211,21 @@ function ResourceTable({
           Проверка идёт…
         </p>
       )}
-      <div className="mt-2.5 overflow-x-auto rounded-lg border border-border/70">
+      <div className="mt-2 overflow-x-auto rounded-lg border border-border/70">
         <table className="w-full min-w-[320px] table-fixed text-left text-sm">
           <thead className="bg-input-background/70 text-muted-foreground text-xs uppercase tracking-wide">
             <tr>
-              <th className="w-[40%] px-3 py-2 font-medium">Ресурс</th>
-              <th className="w-[30%] px-3 py-2 font-medium">TCP</th>
-              <th className="w-[30%] px-3 py-2 font-medium">QUIC</th>
+              <th className="w-[40%] px-3 py-1.5 font-medium">Ресурс</th>
+              <th className="w-[30%] px-3 py-1.5 font-medium">TCP</th>
+              <th className="w-[30%] px-3 py-1.5 font-medium">QUIC</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-border/50">
             {siteRows.map((row) => (
               <tr key={row.url} className="hover:bg-input-background/40 transition-colors">
-                <th scope="row" className="px-3 py-2 font-medium">{row.name}</th>
-                <td className="break-words px-3 py-2">{probeStatus(row.tcp)}</td>
-                <td className="break-words px-3 py-2">{probeStatus(row.quic)}</td>
+                <th scope="row" className="px-3 py-1.5 font-medium">{row.name}</th>
+                <td className="break-words px-3 py-1.5">{probeStatus(row.tcp)}</td>
+                <td className="break-words px-3 py-1.5">{probeStatus(row.quic)}</td>
               </tr>
             ))}
           </tbody>
@@ -240,7 +240,7 @@ function ResourceTable({
   )
 }
 
-export function Nfqws2Settings({ onBack, onRefresh }: { onBack: () => void; onRefresh: () => void }) {
+export function Nfqws2Settings({ onBack, onRefresh, onCancel = onBack, onDirty }: { onCancel?: () => void; onDirty?: (v:boolean)=>void; onBack: () => void; onRefresh: () => void }) {
   const { showToast } = useAppContext()
   const [mode, setMode] = useState<'tcp' | 'tcp-quic'>('tcp-quic')
   const [source, setSource] = useState<'preset' | 'custom'>('preset')
@@ -258,6 +258,12 @@ export function Nfqws2Settings({ onBack, onRefresh }: { onBack: () => void; onRe
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const [section, setSection] = useState<'main' | 'lists' | 'resources'>('main')
   const [pickerOpen, setPickerOpen] = useState(false)
+  const [savedMode,setSavedMode] = useState('tcp-quic')
+  const [resourcesDirty,setResourcesDirty] = useState(false)
+  const [listsDirty,setListsDirty] = useState(false)
+  const dirty = resourcesDirty || listsDirty || !!settings && (source !== settings.source || customArgs !== settings.customArgs ||
+    games !== settings.customArgs.includes('--filter-udp=1024-65535') || searchMode !== savedMode)
+  useEffect(()=>onDirty?.(dirty),[dirty,onDirty])
   const appliedJob = useRef('')
   const activeCheckedAt = useRef(0)
   const pollEpoch = useRef(0)
@@ -275,7 +281,7 @@ export function Nfqws2Settings({ onBack, onRefresh }: { onBack: () => void; onRe
         setSearching(job.running)
         const key = job.id || job.result?.checkedAt || ''
         if (job.running) {
-          if (job.mode) setSearchMode(job.mode)
+          if (job.mode) { setSearchMode(job.mode); setSavedMode(job.mode) }
           setGames(!!job.games)
         } else if (key && appliedJob.current !== key) {
           appliedJob.current = key
@@ -380,6 +386,7 @@ export function Nfqws2Settings({ onBack, onRefresh }: { onBack: () => void; onRe
       })
       if (!result.success) throw new Error(result.error || 'Не удалось сохранить nfqws2')
       if (result.settings) {
+        setSavedMode(searchMode)
         setSettings(result.settings)
         setMode(result.settings.mode)
         setCustomArgs(result.settings.customArgs)
@@ -480,8 +487,10 @@ export function Nfqws2Settings({ onBack, onRefresh }: { onBack: () => void; onRe
             <p className="text-muted-foreground text-sm">Загрузка настроек…</p>
           ) : (
             <>
+              <div className="grid items-start gap-3 lg:grid-cols-2">
+                <div className="space-y-3">
               {/* Clean Strategy & Action Card */}
-              <section className="border-border/70 bg-input-background/35 space-y-3 rounded-xl border p-4">
+              <section className="border-border/70 bg-input-background/35 space-y-3 rounded-xl border p-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="min-w-0 space-y-0.5">
                     <div className="flex flex-wrap items-center gap-2">
@@ -538,7 +547,7 @@ export function Nfqws2Settings({ onBack, onRefresh }: { onBack: () => void; onRe
                   <Button
                     size="sm"
                     variant="outline"
-                    disabled={saving || checking || searching || (source === 'custom' && !customArgs.trim())}
+                    disabled={!dirty || !settings || saving || checking || searching || (source === 'custom' && !customArgs.trim())}
                     onClick={() => void check()}
                   >
                     <IconRefresh className={`size-4 ${checking ? 'animate-spin' : ''}`} />
@@ -565,16 +574,8 @@ export function Nfqws2Settings({ onBack, onRefresh }: { onBack: () => void; onRe
                 )}
               </section>
 
-              <ResourceTable
-                displayReport={displayReport}
-                title={draftMatchesActive ? 'Проверка сайтов' : 'Проверка выбранной стратегии'}
-                busy={checking}
-                names={Object.fromEntries((settings?.resources.sites || []).map((site) => [site.url, site.name]))}
-                urls={settings?.resources.sites.filter((site) => settings.resources.config.selected.includes(site.id)).map((site) => site.url)}
-              />
-
               {/* Collapsible Advanced Section */}
-              <div className="rounded-xl border border-border/70 bg-card px-4 py-3">
+              <div className="rounded-xl border border-border/70 bg-card px-3.5 py-2.5">
                 <button
                   type="button"
                   className="flex w-full cursor-pointer items-center justify-between gap-2 text-left text-sm font-medium"
@@ -673,6 +674,16 @@ export function Nfqws2Settings({ onBack, onRefresh }: { onBack: () => void; onRe
                   </div>
                 )}
               </div>
+                </div>
+
+                <ResourceTable
+                  displayReport={displayReport}
+                  title={draftMatchesActive ? 'Проверка сайтов' : 'Проверка выбранной стратегии'}
+                  busy={checking}
+                  names={Object.fromEntries((settings?.resources.sites || []).map((site) => [site.url, site.name]))}
+                  urls={settings?.resources.sites.filter((site) => settings.resources.config.selected.includes(site.id)).map((site) => site.url)}
+                />
+              </div>
 
               {error && (
                 <p role="alert" className="text-destructive text-sm">
@@ -680,20 +691,13 @@ export function Nfqws2Settings({ onBack, onRefresh }: { onBack: () => void; onRe
                 </p>
               )}
 
-              <div className="bg-card sticky bottom-0 flex flex-wrap items-center justify-between gap-2 border-t border-border/70 py-2.5">
-                <Button variant="outline" onClick={onBack}>
-                  Назад
-                </Button>
-                <Button disabled={saving || checking || searching || (source === 'custom' && !customArgs.trim())} onClick={() => void save()}>
-                  {saving ? 'Сохраняем…' : 'Сохранить'}
-                </Button>
-              </div>
+
             </>
           )}
         </div>
 
         <div id="nfqws-resources-panel" role="tabpanel" aria-labelledby="nfqws-resources-tab" hidden={section !== 'resources'}>
-          <NfqwsResources
+          <NfqwsResources onDirty={setResourcesDirty}
             active={section === 'resources'}
             disabled={searching || checking || saving}
             report={displayReport}
@@ -711,10 +715,20 @@ export function Nfqws2Settings({ onBack, onRefresh }: { onBack: () => void; onRe
         </div>
 
         <div id="nfqws-lists-panel" role="tabpanel" aria-labelledby="nfqws-lists-tab" hidden={section !== 'lists'}>
-          <NfqwsStrategyLists active={section === 'lists'} readOnly={searching || checking || saving} />
+          <NfqwsStrategyLists onDirty={setListsDirty} active={section === 'lists'} readOnly={searching || checking || saving} />
         </div>
       </div>
 
+      {section === 'main' && !loading && (
+              <div className="bg-card shrink-0 flex flex-wrap items-center justify-end gap-2 border-t border-border/70 py-2.5">
+                <Button variant="outline" onClick={onCancel}>
+                  Отмена
+                </Button>
+                <Button disabled={!dirty || !settings || saving || checking || searching || (source === 'custom' && !customArgs.trim())} onClick={() => void save()}>
+                  {saving ? 'Сохраняем…' : 'Сохранить'}
+                </Button>
+              </div>
+      )}
       <Dialog open={pickerOpen} onOpenChange={setPickerOpen}>
         <DialogContent className="flex! max-h-[90dvh] max-w-[min(96vw,920px)]! flex-col gap-4 overflow-hidden">
           <DialogHeader className="shrink-0 pr-8">

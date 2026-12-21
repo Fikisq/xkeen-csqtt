@@ -1,0 +1,51 @@
+.kit-overview {display:grid;align-content:start;gap:14px;padding:18px;min-width:0;min-height:calc(100dvh - 24px);background:var(--card);border:1px solid var(--border);border-radius:12px}
+.kit-overview h2,.kit-top,.kit-actions,.kit-heading,.kit-detail {display:flex;align-items:center;gap:10px}
+.kit-overview h2 {font-size:17px;font-weight:600}
+.kit-overview h2:nth-of-type(2){margin-top:12px}
+.kit-overview h2 svg,.kit-icon {color:var(--primary)}
+.kit-grid {display:grid;gap:14px;min-width:0}
+.kit-engines {grid-template-columns:repeat(2,minmax(0,1fr))}
+.kit-modules {grid-template-columns:repeat(3,minmax(0,1fr))}
+.kit-card {background:color-mix(in srgb,var(--input-background) 78%,var(--card));border:1px solid var(--border);border-radius:14px;padding:18px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.kit-current {border-color:color-mix(in srgb,var(--primary) 75%,transparent);background:linear-gradient(110deg,color-mix(in srgb,var(--primary) 12%,var(--input-background)),var(--input-background))}
+.kit-top,.kit-detail,.kit-actions {flex-wrap:wrap}
+.kit-top strong {font-size:17px;font-weight:600}
+.kit-top>span:last-child {margin-left:auto;font-size:13px}
+.kit-icon {display:grid;place-items:center;width:34px;height:34px;flex-shrink:0;border-radius:10px;background:color-mix(in srgb,var(--primary) 12%,transparent)}
+.kit-icon svg,.kit-icon img {width:22px;height:22px}
+.kit-detail {font-size:14px;color:var(--muted-foreground);gap:8px;min-width:0}
+.kit-detail>span:first-child:not(.kit-subtitle) {color:var(--foreground);font:13px monospace;flex-shrink:0}
+.kit-detail .kit-subtitle {color:var(--muted-foreground);font:inherit;min-width:0}
+.kit-info {font-size:13px;color:var(--muted-foreground);min-width:0}
+.kit-actions {margin-top:auto;border-top:1px solid var(--border);padding-top:14px;gap:8px}
+.kit-actions button {min-height:36px}
+.kit-modules .kit-actions button:first-child {flex:1}
+.kit-editor {display:flex!important;flex-direction:column;max-width:calc(100vw - 32px)!important;max-height:92dvh;overflow:hidden;overscroll-behavior:contain;padding:16px!important;gap:14px!important}
+.kit-editor .kit-heading {flex-direction:row;justify-content:space-between;flex-shrink:0;border-bottom:1px solid var(--border);padding-bottom:10px}
+.kit-editor>div:not(.kit-heading){min-height:0;min-width:0}
+.kit-editor :is(input,select,textarea){max-width:100%;min-width:0}
+.kit-editor [data-csqtt-settings-body]+div {margin-bottom:-16px}
+@media(max-width:1120px){.kit-card{padding:14px}.kit-top>span:last-child{margin-left:0}.kit-modules .kit-top>span:last-child{width:100%}}
+@media(max-width:800px){.kit-modules,.kit-engines{grid-template-columns:minmax(0,1fr)}.kit-modules .kit-top>span:last-child{width:auto}.kit-top>span:last-child{margin-left:auto}.kit-card{gap:10px}.kit-overview{padding:12px;min-height:auto}.kit-actions button{min-height:42px}}
+@media(max-width:700px){.kit-editor{width:100%!important;max-width:100%!important;height:100dvh;max-height:100dvh;border-radius:0!important;padding:14px 14px max(14px,env(safe-area-inset-bottom))!important}
+.kit-editor>div:not(.kit-heading),.kit-editor .overflow-y-auto{flex:1}
+.kit-editor .border-t:has(>button){flex-wrap:wrap}
+.kit-editor [data-csqtt-settings-body]+div {margin:0;padding:10px 0 0}
+.kit-editor :is(input,select,textarea){font-size:16px}
+.kit-editor button{min-height:38px}
+.kit-editor [role=tablist] button{padding-inline:7px;font-size:13px}
+}
+.kit-editor #nfqws-main-panel>.grid {grid-template-columns:minmax(0,1fr)}
+.kit-editor #nfqws-main-panel>.grid>* {min-width:0}
+.kit-editor #nfqws-main-panel .truncate {white-space:normal;overflow-wrap:anywhere}
+.kit-editor #nfqws-main-panel table {min-width:0}
+@media(min-width:1024px){.kit-editor #nfqws-main-panel>.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:540px){
+.kit-editor .kit-ports {grid-template-columns:repeat(2,minmax(0,1fr))}
+.kit-editor .kit-ports>:first-child {grid-column:span 2}
+.kit-editor [data-csqtt-settings-body]>div:first-child>div:first-child{display:grid;grid-template-columns:1fr 1fr auto}
+.kit-editor [data-csqtt-settings-body]>div:first-child>div:first-child label{grid-column:span 2}
+.kit-editor #nfqws-main-panel table {font-size:12px}
+.kit-editor #nfqws-main-panel :is(th,td) {padding-inline:3px;white-space:normal;overflow-wrap:anywhere}
+.kit-editor #nfqws-main-panel .flex {flex-wrap:wrap}
+}

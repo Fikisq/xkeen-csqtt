@@ -105,17 +105,23 @@ function avgLatency(rows?: Probe[]) {
   return `~${avg} мс`
 }
 
-export function AutoSwitchPanel() {
+export function AutoSwitchPanel({ onDirty }: { onDirty?: (dirty: boolean) => void } = {}) {
   const { showToast } = useAppActions()
   const [data, setData] = useState<Data | null>(null)
   const [draft, setDraft] = useState<Settings | null>(null)
   const [dirty, setDirty] = useState(false)
+  useEffect(() => { onDirty?.(dirty) }, [dirty, onDirty])
   const [busy, setBusy] = useState('')
   const [editingGroup, setEditingGroup] = useState<null | 'foreignUrls' | 'whitelistUrls'>(null)
   const [customInterval, setCustomInterval] = useState(false)
   const [customHours, setCustomHours] = useState('1')
   const [loadError, setLoadError] = useState('')
   const [actionError, setActionError] = useState('')
+  const [ruleOverrideMode, setRuleOverrideMode] = useState<'all' | 'keep-custom'>('all')
+  const [switchScope, setSwitchScope] = useState({
+    deviceRules: false,
+    keepDirect: true,
+  })
 
   const refresh = async (reset = false) => {
     const result = await apiCall<Data>('GET', 'autoswitch', undefined, { timeoutMs: 6000 })
@@ -278,7 +284,7 @@ export function AutoSwitchPanel() {
   ]
 
   return (
-    <div className="space-y-3 text-ui">
+    <div className="flex flex-col gap-3 text-ui md:min-h-[calc(100dvh-24px)]">
       {(actionError || loadError || data.status.error || data.snapshotError) && (
         <p role="alert" className="text-destructive rounded-xl border border-destructive/25 bg-destructive/5 px-4 py-2.5 text-sm">
           {actionError || loadError || data.snapshotError || data.status.error}
@@ -286,22 +292,22 @@ export function AutoSwitchPanel() {
       )}
 
       {/* Top Control + Compact Route Flow */}
-      <section className={cn(card, 'space-y-3')}>
-        <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-border/60 pb-3">
-          <div className="flex items-center gap-2.5">
-            <Switch
-              checked={enabled}
-              disabled={!!busy}
-              aria-label="Переключить автопереключение"
-              className={cn(active && 'data-checked:bg-amber-500')}
-              onCheckedChange={(checked) => void act('save', checked)}
-            />
-            <h3 className="text-ui-section font-semibold">Автопереключение</h3>
-          </div>
+      <section className={cn(card, 'space-y-2.5 p-3.5')}>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2.5">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2">
+              <Switch
+                checked={enabled}
+                disabled={!!busy}
+                aria-label="Переключить автопереключение"
+                className={cn(active && 'data-checked:bg-amber-500')}
+                onCheckedChange={(checked) => void act('save', checked)}
+              />
+              <h3 className="text-ui-section font-semibold">Автопереключение</h3>
+            </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
             <div className="flex items-center gap-1.5">
-              <span className="text-muted-foreground text-xs font-medium">Резерв:</span>
+              <span className="text-muted-foreground text-sm">Резерв:</span>
               <div
                 role="radiogroup"
                 aria-label="Резервный канал"
@@ -318,7 +324,7 @@ export function AutoSwitchPanel() {
                       disabled={!!busy || active}
                       onClick={() => edit({ target: item.id })}
                       className={cn(
-                        'inline-flex cursor-pointer items-center rounded-md px-2 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60',
+                        'inline-flex cursor-pointer items-center rounded-md px-2.5 py-1 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60',
                         selected ? 'bg-card text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground',
                       )}
                     >
@@ -341,77 +347,61 @@ export function AutoSwitchPanel() {
             </div>
 
             <div className="flex items-center gap-1.5">
-              <span className="text-muted-foreground text-xs font-medium">Автопроверка:</span>
-              <div
-                className="border-border/70 bg-input-background inline-flex flex-wrap items-center gap-0.5 rounded-lg border p-0.5"
-                role="group"
+              <span className="text-muted-foreground text-sm">Интервал:</span>
+              <select
                 aria-label="Интервал автопроверки"
-              >
-                {INTERVAL_PRESETS.map((preset) => {
-                  const selected = !isCustomInterval && draft.intervalSeconds === preset.seconds
-                  return (
-                    <button
-                      key={preset.seconds}
-                      type="button"
-                      disabled={!!busy}
-                      onClick={() => {
-                        setCustomInterval(false)
-                        edit({ intervalSeconds: preset.seconds })
-                      }}
-                      className={cn(
-                        'cursor-pointer rounded-md px-2 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50',
-                        selected ? 'bg-card text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground',
-                      )}
-                    >
-                      {preset.label}
-                    </button>
-                  )
-                })}
-                <button
-                  type="button"
-                  disabled={!!busy}
-                  onClick={() => {
-                    setCustomInterval(true)
+                disabled={!!busy}
+                value={isCustomInterval ? 'custom' : String(draft.intervalSeconds)}
+                onChange={(e) => {
+                  if (e.target.value === 'custom') {
                     const hours = draft.intervalSeconds % 3600 === 0 && draft.intervalSeconds >= 3600 ? draft.intervalSeconds / 3600 : 1
                     setCustomHours(String(hours))
-                    edit({ intervalSeconds: hours * 3600 })
-                  }}
-                  className={cn(
-                    'cursor-pointer rounded-md px-2 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50',
-                    isCustomInterval ? 'bg-card text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  Свой
-                </button>
-              </div>
-            </div>
-
-            {isCustomInterval && (
-              <div className="flex items-center gap-1">
-                <input
-                  type="number"
-                  min={1}
-                  max={744}
-                  step={1}
-                  aria-label="Интервал в целых часах"
-                  className={cn(input, 'w-14')}
-                  value={customInterval ? customHours : Math.max(1, Math.round(draft.intervalSeconds / 3600))}
-                  disabled={!!busy}
-                  onChange={(e) => {
                     setCustomInterval(true)
-                    setCustomHours(e.target.value)
-                    const hours = Number(e.target.value)
-                    if (Number.isInteger(hours) && hours >= 1 && hours <= 744) {
-                      edit({ intervalSeconds: hours * 3600 })
-                    }
-                  }}
-                />
-                <span className="text-muted-foreground text-xs">ч</span>
-              </div>
-            )}
+                    edit({ intervalSeconds: hours * 3600 })
+                  } else {
+                    setCustomInterval(false)
+                    edit({ intervalSeconds: Number(e.target.value) })
+                  }
+                }}
+                className="bg-input-background border-border/70 h-8.5 rounded-lg border px-2.5 text-sm font-medium"
+              >
+                {INTERVAL_PRESETS.map((preset) => (
+                  <option key={preset.seconds} value={String(preset.seconds)}>
+                    {preset.label}
+                  </option>
+                ))}
+                <option value="custom">Свой (часы)</option>
+              </select>
 
+              {isCustomInterval && (
+                <div className="flex items-center gap-1">
+                  <input
+                    type="number"
+                    min={1}
+                    max={744}
+                    step={1}
+                    aria-label="Интервал в целых часах"
+                    className={cn(input, 'h-8.5 w-16 px-2 text-center text-sm')}
+                    value={customInterval ? customHours : Math.max(1, Math.round(draft.intervalSeconds / 3600))}
+                    disabled={!!busy}
+                    onChange={(e) => {
+                      setCustomInterval(true)
+                      setCustomHours(e.target.value)
+                      const hours = Number(e.target.value)
+                      if (Number.isInteger(hours) && hours >= 1 && hours <= 744) {
+                        edit({ intervalSeconds: hours * 3600 })
+                      }
+                    }}
+                  />
+                  <span className="text-muted-foreground text-sm">ч</span>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5">
             {dirty && (
-              <div className="flex items-center gap-1.5">
+              <>
                 <Button
                   size="sm"
                   variant="ghost"
@@ -426,7 +416,7 @@ export function AutoSwitchPanel() {
                 <Button size="sm" disabled={!!busy} onClick={() => void act('save')}>
                   Сохранить
                 </Button>
-              </div>
+              </>
             )}
 
             {active && (
@@ -573,7 +563,7 @@ export function AutoSwitchPanel() {
                     {group.urls.map((url) => {
                       const res = group.rows?.find((r) => r.url === url)
                       return (
-                        <div key={url} className="flex items-center justify-between gap-3 py-2 first:pt-0.5 last:pb-0">
+                        <div key={url} className="flex items-center justify-between gap-3 py-1.5 first:pt-0.5 last:pb-0">
                           <div className="flex min-w-0 items-center gap-2">
                             <span
                               className={cn(
@@ -581,17 +571,17 @@ export function AutoSwitchPanel() {
                                 !res ? 'bg-muted-foreground/40' : res.ok ? 'bg-sky-500' : 'bg-destructive',
                               )}
                             />
-                            <span className="truncate text-sm" title={url}>
+                            <span className="truncate text-[15px] font-medium text-foreground" title={url}>
                               {host(url)}
                             </span>
                           </div>
-                          <div className="flex shrink-0 items-center gap-2.5 font-mono text-xs tabular-nums">
+                          <div className="flex shrink-0 items-center gap-3 font-mono text-sm tabular-nums">
                             {res?.ok && res.code ? (
                               <span className="text-muted-foreground">HTTP {res.code}</span>
                             ) : null}
                             <span
                               className={cn(
-                                'min-w-[50px] text-right',
+                                'min-w-[58px] text-right font-medium',
                                 !res ? 'text-muted-foreground' : res.ok ? 'text-sky-600 dark:text-sky-400' : 'text-destructive',
                               )}
                             >
@@ -660,6 +650,84 @@ export function AutoSwitchPanel() {
           )
         })}
       </div>
+
+      {/* Bottom section: Compact AutoSwitch settings */}
+      <section className="border-border bg-card flex flex-1 flex-col gap-1.5 rounded-xl border p-3.5">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="flex items-center gap-2 text-base font-semibold">
+            <IconShieldCheck size={17} className="text-primary" />
+            Настройки переключения
+          </h3>
+          <span className="text-muted-foreground text-xs">
+            {data.core.toUpperCase()} → {draft.target.toUpperCase()}
+          </span>
+        </div>
+
+        <div className="divide-border/40 divide-y">
+          <div className="flex flex-wrap items-center justify-between gap-3 py-2 first:pt-0.5">
+            <div className="min-w-0">
+              <div className="text-sm font-medium text-foreground">
+                Поведение правил {data.core === 'mihomo' ? 'Mihomo' : 'Xray'}
+              </div>
+              <div className="text-muted-foreground text-xs">
+                Перенаправить весь зарубежный трафик через {draft.target.toUpperCase()} или оставить выборочные правила
+              </div>
+            </div>
+            <div className="border-border bg-input-background inline-flex shrink-0 items-center gap-0.5 rounded-lg border p-0.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setRuleOverrideMode('all')}
+                className={cn(
+                  'cursor-pointer rounded-md px-2.5 py-1.5 font-medium transition-colors',
+                  ruleOverrideMode === 'all'
+                    ? 'bg-primary text-primary-foreground shadow-sm'
+                    : 'text-muted-foreground hover:text-foreground',
+                )}
+              >
+                Всё через резерв
+              </button>
+              <button
+                type="button"
+                onClick={() => setRuleOverrideMode('keep-custom')}
+                className={cn(
+                  'cursor-pointer rounded-md px-2.5 py-1.5 font-medium transition-colors',
+                  ruleOverrideMode === 'keep-custom'
+                    ? 'bg-primary text-primary-foreground shadow-sm'
+                    : 'text-muted-foreground hover:text-foreground',
+                )}
+              >
+                Сохранить выборочную
+              </button>
+            </div>
+          </div>
+
+          <div className="grid gap-3 pt-2.5 sm:grid-cols-2">
+            <div className="bg-input-background/45 flex items-center justify-between gap-3 rounded-lg px-3 py-2">
+              <div className="min-w-0">
+                <div className="text-sm font-medium text-foreground">Устройства с отдельными правилами</div>
+                <div className="text-muted-foreground text-xs">Применять резерв к правилам выбранных устройств</div>
+              </div>
+              <Switch
+                checked={switchScope.deviceRules}
+                onCheckedChange={(checked) => setSwitchScope((prev) => ({ ...prev, deviceRules: checked }))}
+                aria-label="Устройства с отдельными правилами"
+              />
+            </div>
+
+            <div className="bg-input-background/45 flex items-center justify-between gap-3 rounded-lg px-3 py-2">
+              <div className="min-w-0">
+                <div className="text-sm font-medium text-foreground">Не трогать «direct» и «blocked»</div>
+                <div className="text-muted-foreground text-xs">Оставить российские домены и блок рекламы как есть</div>
+              </div>
+              <Switch
+                checked={switchScope.keepDirect}
+                onCheckedChange={(checked) => setSwitchScope((prev) => ({ ...prev, keepDirect: checked }))}
+                aria-label="Не трогать direct и blocked"
+              />
+            </div>
+          </div>
+        </div>
+      </section>
     </div>
   )
 }

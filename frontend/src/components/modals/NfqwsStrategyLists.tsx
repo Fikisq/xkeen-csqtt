@@ -12,13 +12,14 @@ interface StrategyList { id: string; name: string; enabled: boolean; entries: St
 interface Catalog { success: boolean; error?: string; revision: string; lists: StrategyList[] }
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
 
-export function NfqwsStrategyLists({ readOnly, active }: { readOnly: boolean; active: boolean }) {
+export function NfqwsStrategyLists({ onDirty, readOnly, active }: { onDirty?: (v:boolean)=>void;  readOnly: boolean; active: boolean }) {
   const [reloadKey, setReloadKey] = useState(0)
   const [lists, setLists] = useState<StrategyList[]>([])
   const [revision, setRevision] = useState('')
   const [busy, setBusy] = useState(false)
   const [loaded, setLoaded] = useState(false)
   const [dirty, setDirty] = useState(false)
+  useEffect(()=>onDirty?.(dirty),[dirty,onDirty])
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const file = useRef<HTMLInputElement>(null)

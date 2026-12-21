@@ -1,16 +1,24 @@
+import './kit-overview.css'
 import { SettingInfo } from '@/components/ui/setting-info'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { IconCpu, IconX, IconLoader2, IconPencil, IconCheck } from '@tabler/icons-react'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { IconPuzzle, IconRoute, IconLayersIntersect, IconCpu, IconDots, IconX, IconLoader2, IconPencil, IconCheck } from '@tabler/icons-react'
 import { useEffect, useState } from 'react'
 import { apiCall } from '../../lib/api'
 import { cn } from '@/lib/utils'
 import { useAppContext, useModalContext } from '../../lib/store'
 import { WdttPlusSettings } from './WdttPlusSettings'
 import { Nfqws2Settings } from './Nfqws2Settings'
-import { ProtocolName } from '@/components/configuration/ProtocolName'
+import { ProtocolIcon, ProtocolName } from '@/components/configuration/ProtocolName'
 import { VK_AUTH_URL, tokenFromVkRedirect } from '@/lib/vkToken'
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter } from '@/components/ui/alert-dialog'
 
@@ -19,6 +27,15 @@ interface Props {
   onOpenUpdate: (core: string) => void
   onOpenSubscriptions: (core: string) => void
   onRefreshStatus: () => void
+  embedded?: boolean
+  active?: boolean
+}
+
+function formatVersion(raw?: string | null): string | null {
+  if (!raw) return null
+  const clean = raw.trim().replace(/-apk-router$/i, '')
+  if (!clean) return null
+  return /^v/i.test(clean) ? `v${clean.slice(1)}` : `v${clean}`
 }
 
 const CORES = [
@@ -64,12 +81,14 @@ interface NfqwsStatus {
   device: string
   scope: string
   strategyMode: 'tcp' | 'tcp-quic'
+  strategyName?: string
+  version?: string
   verifiedTransport: 'tcp' | 'tcp-quic' | 'none' | 'unmeasured'
   lastCheck?: { checkedAt?: string; stale?: boolean; siteCount?: number; requiredQuicSites?: number; tcpSites?: number; http3Sites?: number; results?: Array<{ protocol: 'tcp' | 'h3'; ok: boolean }> } | null
   blocking: Record<string, string>
 }
 
-export function CoreManageModal({ onSwitchCore, onOpenUpdate, onRefreshStatus }: Props) {
+export function CoreManageModal({ onSwitchCore, onOpenUpdate, onRefreshStatus, embedded = false, active = true }: Props) {
   const { state, showToast } = useAppContext()
   const { modals, dispatch } = useModalContext()
   const { currentCore, coreVersions, availableCores, serviceStatus } = state
@@ -77,6 +96,8 @@ export function CoreManageModal({ onSwitchCore, onOpenUpdate, onRefreshStatus }:
   const [csqttStatus, setCsqttStatus] = useState<CsqttStatus | null>(null)
   const [wdttStatus, setWdttStatus] = useState<WdttStatus | null>(null)
   const [nfqwsStatus, setNfqwsStatus] = useState<NfqwsStatus | null>(null)
+  const [csqttSummary, setCsqttSummary] = useState<{ profileName?: string; transport?: string; workers?: number } | null>(null)
+  const [wdttSummary, setWdttSummary] = useState<{ rtNetwork?: boolean; workers?: number } | null>(null)
   const nfqwsCheck = nfqwsStatus?.lastCheck
   const nfqwsRequired = nfqwsCheck?.siteCount || 3
   const nfqwsTcp = nfqwsCheck?.tcpSites ?? nfqwsCheck?.results?.filter(item => item.protocol === 'tcp' && item.ok).length ?? 0
@@ -461,19 +482,43 @@ export function CoreManageModal({ onSwitchCore, onOpenUpdate, onRefreshStatus }:
     finally { setControlPending(false) }
   }
 
+  const isOpen = embedded ? active : modals.showCoreManageModal
+
+  const refreshModuleSummaries = async () => {
+    try {
+      const c = await apiCall<{ success?: boolean; workers?: number; turnTransport?: string; activeProfileId?: string; activeProfile?: string; profiles?: Array<{ id: string; name: string }> }>('GET', 'csqtt/settings')
+      if (c && c.success !== false) {
+        const activeId = c.activeProfileId || c.activeProfile || 'default'
+        const prof = c.profiles?.find((p) => p.id === activeId)
+        setCsqttSummary({
+          profileName: prof?.name,
+          transport: c.turnTransport === 'tcp_tls' ? 'TCP/TLS' : c.turnTransport ? c.turnTransport.toUpperCase() : undefined,
+          workers: c.workers,
+        })
+      }
+    } catch { /* ignore */ }
+    try {
+      const w = await apiCall<{ success?: boolean; workers?: number; rtNetwork?: boolean }>('GET', 'wdtt-plus/settings')
+      if (w && w.success !== false) {
+        setWdttSummary({ rtNetwork: !!w.rtNetwork, workers: w.workers })
+      }
+    } catch { /* ignore */ }
+  }
+
   useEffect(() => {
-    if (modals.showCoreManageModal) {
+    if (isOpen) {
       void refreshCsqttStatus()
       void refreshWdttStatus()
       void refreshNfqwsStatus()
+      void refreshModuleSummaries()
     }
-  }, [modals.showCoreManageModal])
+  }, [isOpen])
 
   useEffect(() => {
-    if (!modals.showCoreManageModal) return
+    if (!isOpen) return
     const timer = window.setInterval(() => { void refreshCsqttStatus(); void refreshWdttStatus(); void refreshNfqwsStatus() }, 5000)
     return () => window.clearInterval(timer)
-  }, [modals.showCoreManageModal])
+  }, [isOpen])
 
   const close = () => {
     setVkAuthOpen(false)
@@ -496,34 +541,37 @@ export function CoreManageModal({ onSwitchCore, onOpenUpdate, onRefreshStatus }:
     if (editingCsqtt) { setEditingCsqtt(false); return }
     close()
   }
+  const editing = editingCsqtt || editingWdtt || editingNfqws
+  useEffect(() => {
+    if (!embedded || !editing) return
+    const prevOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.body.style.overflow = prevOverflow
+    }
+  }, [embedded, editing])
+  const [discard,setDiscard] = useState(false)
+  const [childDirty,setChildDirty] = useState(false)
+  const csqttDirty = !!csqttLink.trim() || csqttSrtpMode !== csqttSavedSrtpMode || JSON.stringify({ profiles: csqttProfiles, activeProfileId: csqttActiveProfileId }) !== csqttSavedProfileState || Number(csqttHashes) !== csqttSavedValues.hashes || Number(csqttWorkers) !== csqttSavedValues.workers || csqttPeer.trim() !== csqttSavedValues.peer || csqttHashMode !== csqttSavedValues.hashMode || csqttFingerprint !== csqttSavedValues.fingerprint || csqttObfs !== csqttSavedValues.obfs || csqttTurnTransport !== csqttSavedValues.turnTransport || csqttTurnSubnet !== csqttSavedValues.turnSubnet || csqttTurnIpLimit !== csqttSavedValues.turnIpLimit || csqttCustomTurnIps.trim() !== csqttSavedValues.customTurnIps || !!csqttPassword || !!csqttVkToken || !!csqttManualHashes
+  function requestClose(){
+    if (editingCsqtt ? csqttDirty : childDirty) setDiscard(true)
+    else close()
+  }
 
-  return (
+  const mainBody = (
     <>
-    <Dialog open={modals.showCoreManageModal} onOpenChange={(open) => !open && closeCurrentView()}>
-      <DialogContent showCloseButton={!editingCsqtt && !editingWdtt && !editingNfqws} className={editingCsqtt ? 'flex! max-h-[95dvh] max-w-[min(96vw,960px)]! flex-col gap-2 overflow-hidden p-4! pb-0!' : editingWdtt ? 'flex! max-h-[95dvh] max-w-[min(96vw,900px)]! flex-col overflow-hidden pb-0!' : editingNfqws ? 'flex! max-h-[95dvh] max-w-[min(96vw,860px)]! flex-col gap-3 overflow-hidden p-4' : 'max-w-[min(96vw,760px)]!'}>
-        {(editingCsqtt || editingWdtt || editingNfqws) && <Button variant="ghost" size="icon" className="text-ring hover:bg-muted! absolute top-4 right-4 transition-colors hover:text-foreground" aria-label="Вернуться к управлению ядром" onClick={closeCurrentView}><IconX className="size-6" /></Button>}
-        <DialogHeader className="shrink-0">
-          <DialogTitle className={`flex items-center gap-2 ${editingNfqws ? 'pr-8' : 'pb-3'}`}>
-          <IconCpu size={24} className="text-chart-2" /> {editingWdtt ? 'Настройка WDTT Plus · Экспериментальный' : editingCsqtt ? 'Настройка CSQTT' : editingNfqws ? 'Настройка nfqws2' : 'Управление ядром'}
-          </DialogTitle>
-        </DialogHeader>
-
-        {editingWdtt ? <WdttPlusSettings onBack={() => setEditingWdtt(false)} onRefresh={() => void refreshWdttStatus()} /> : editingNfqws ? <Nfqws2Settings onBack={() => setEditingNfqws(false)} onRefresh={() => void refreshNfqwsStatus()} /> : editingCsqtt ? <div className="flex min-h-0 flex-col gap-2"><div data-csqtt-settings-body className="min-h-0 space-y-2 overflow-y-auto pr-1 [--spacing-ui-control:2.25rem] [&_input]:h-9 [&_select]:h-9 [&_button]:min-h-0">
-          <div className="border-b pb-2">
-            <div className="flex flex-wrap items-end gap-2">
-              <label className="min-w-48 flex-1 text-sm">Подключение{renamingCsqttProfile ? <Input className="mt-1 h-9" aria-label="Название подключения" maxLength={80} value={csqttProfiles.find(p => p.id === csqttActiveProfileId)?.name ?? ''} onChange={event => setCsqttProfiles(profiles => profiles.map(p => p.id === csqttActiveProfileId ? { ...p, name: event.target.value } : p))} /> : <select className="bg-input-background border-border mt-1 h-9 w-full rounded-md border px-2 text-sm" value={csqttActiveProfileId} onChange={event => selectCsqttProfile(event.target.value)} disabled={savingCsqtt}>{csqttProfiles.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select>}</label>
-              <Button size="sm" variant="outline" className="h-9 w-9 p-0" aria-label={renamingCsqttProfile ? 'Завершить переименование' : 'Переименовать подключение'} title={renamingCsqttProfile ? 'Готово' : 'Переименовать'} disabled={savingCsqtt} onClick={() => setRenamingCsqttProfile(value => !value)}>{renamingCsqttProfile ? <IconCheck size={16} /> : <IconPencil size={16} />}</Button>
-              <Button size="sm" variant="outline" disabled={savingCsqtt || csqttProfiles.length >= 32} onClick={addCsqttProfile}>Добавить</Button>
-              <Button size="sm" variant="outline" disabled={savingCsqtt || csqttProfiles.length < 2} onClick={removeCsqttProfile}>Удалить</Button>
+        {editingWdtt ? <WdttPlusSettings onDirty={setChildDirty} onCancel={embedded ? requestClose : closeCurrentView} onBack={() => setEditingWdtt(false)} onRefresh={() => { void refreshWdttStatus(); void refreshModuleSummaries() }} /> : editingNfqws ? <Nfqws2Settings onDirty={setChildDirty} onCancel={embedded ? requestClose : closeCurrentView} onBack={() => setEditingNfqws(false)} onRefresh={() => void refreshNfqwsStatus()} /> : editingCsqtt ? <div className="flex min-h-0 flex-col gap-2"><div data-csqtt-settings-body className="min-h-0 space-y-2 overflow-y-auto pr-1 [--spacing-ui-control:2.25rem] [&_input]:h-9 [&_select]:h-9 [&_button]:min-h-0">
+          <div className="grid grid-cols-1 items-end gap-2 border-b pb-2 md:grid-cols-2">
+            <div className="flex items-end gap-1.5">
+              <label className="min-w-0 flex-1 text-sm font-medium">Подключение{renamingCsqttProfile ? <Input className="mt-1 h-9" aria-label="Название подключения" maxLength={80} value={csqttProfiles.find(p => p.id === csqttActiveProfileId)?.name ?? ''} onChange={event => setCsqttProfiles(profiles => profiles.map(p => p.id === csqttActiveProfileId ? { ...p, name: event.target.value } : p))} /> : <select className="bg-input-background border-border mt-1 h-9 w-full rounded-md border px-2 text-sm" value={csqttActiveProfileId} onChange={event => selectCsqttProfile(event.target.value)} disabled={savingCsqtt}>{csqttProfiles.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select>}</label>
+              <Button size="sm" variant="outline" className="h-9 w-9 shrink-0 p-0" aria-label={renamingCsqttProfile ? 'Завершить переименование' : 'Переименовать подключение'} title={renamingCsqttProfile ? 'Готово' : 'Переименовать'} disabled={savingCsqtt} onClick={() => setRenamingCsqttProfile(value => !value)}>{renamingCsqttProfile ? <IconCheck size={16} /> : <IconPencil size={16} />}</Button>
+              <Button size="sm" variant="outline" className="h-9 shrink-0 px-2.5" disabled={savingCsqtt || csqttProfiles.length >= 32} onClick={addCsqttProfile}>Добавить</Button>
+              <Button size="sm" variant="outline" className="h-9 shrink-0 px-2.5" disabled={savingCsqtt || csqttProfiles.length < 2} onClick={removeCsqttProfile}>Удалить</Button>
             </div>
+            <label className="min-w-0 text-sm font-medium">Ссылка CSQTT · необязательно<SettingInfo label="Ссылка CSQTT">Можно заполнить сервер, порт и пароль вручную. Вставленная ссылка автоматически заполняет адрес, пароль, хеши, VK-токен и число потоков, если они есть в ссылке. Изменения применяются после сохранения.</SettingInfo><Input className="mt-1" aria-label="Ссылка CSQTT" type="password" autoComplete="off" value={csqttLink} onChange={event => { setCsqttLink(event.target.value); setCsqttLinkParsed(false); setCsqttError('') }} placeholder="Вставьте csqtt://… или заполните поля ниже" /></label>
           </div>
-          <p className="text-xs text-green-400">Клиент CSQTT {csqttClientVersion}<SettingInfo label="CSQTT">Настройки сохраняются кнопкой «Сохранить», а применяются перезапуском клиента через «Применить». Маршруты устройств задаются отдельно.</SettingInfo></p>
           {csqttDeviceId && !csqtt253Client && <p className="text-muted-foreground break-all text-xs">Device ID:<SettingInfo label="Device ID">Постоянный идентификатор роутера. Сервер CSQTT может привязывать к нему пароль; для другого устройства нужен новый пароль или сброс привязки.</SettingInfo> <span className="select-all">{csqttDeviceId}</span></p>}
-
-
-
           {csqttStatus?.diagnostic && <p role="alert" className="text-sm text-amber-400">{csqttStatus.diagnostic}</p>}
-          <label className="block text-sm font-medium">Ссылка CSQTT · необязательно<SettingInfo label="Ссылка CSQTT">Можно заполнить сервер, порт и пароль вручную. Вставленная ссылка автоматически заполняет адрес, пароль, хеши, VK-токен и число потоков, если они есть в ссылке. Изменения применяются после сохранения.</SettingInfo><Input className="mt-1" aria-label="Ссылка CSQTT" type="password" autoComplete="off" value={csqttLink} onChange={event => { setCsqttLink(event.target.value); setCsqttLinkParsed(false); setCsqttError('') }} placeholder="Вставьте csqtt://… или заполните поля ниже" /></label>
           {csqttLinkParsed && <p className="text-xs text-green-400">Параметры ссылки подставлены. Сохраните изменения.</p>}
           <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
             <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_110px] gap-2">
@@ -552,7 +600,7 @@ export function CoreManageModal({ onSwitchCore, onOpenUpdate, onRefreshStatus }:
             <Button variant="outline" className="mt-1 flex h-9 w-full justify-between" disabled={csqttTurnTransport !== 'udp'} onClick={() => { setTurnDraftSubnet(csqttTurnSubnet); setTurnDraftLimit(csqttTurnIpLimit); setTurnPickerOpen(true) }}><span>{csqttTurnPresets.find(p => p.id === csqttTurnSubnet)?.title ?? (csqttTurnSubnet === 'custom' ? 'Сохранённые IP' : 'Автоматически')}</span><span aria-hidden="true">›</span></Button>
           </div>}
           {csqttError && <p role="alert" className="text-sm text-red-500">{csqttError}</p>}
-          </div><div className="bg-card relative z-10 -mx-4 flex shrink-0 justify-end gap-2 border-t px-4 py-3"><Button variant="outline" onClick={() => setEditingCsqtt(false)}>Назад</Button><Button disabled={savingCsqtt || !!csqttLink.trim() || !validCsqttNumbers || !csqttHost.trim() || !/^\d+$/.test(csqttPort) || Number(csqttPort) < 1 || Number(csqttPort) > 65535 || (csqttHashMode === 'manual' && !csqttHasManualHashes && !csqttManualHashes.trim())} onClick={saveCsqttSettings}>Сохранить</Button>{csqttRestartRequired && <Button disabled={savingCsqtt || !!csqttLink.trim() || csqttSrtpMode !== csqttSavedSrtpMode || JSON.stringify({ profiles: csqttProfiles, activeProfileId: csqttActiveProfileId }) !== csqttSavedProfileState || Number(csqttHashes) !== csqttSavedValues.hashes || Number(csqttWorkers) !== csqttSavedValues.workers || csqttPeer.trim() !== csqttSavedValues.peer || csqttHashMode !== csqttSavedValues.hashMode || csqttFingerprint !== csqttSavedValues.fingerprint || csqttObfs !== csqttSavedValues.obfs || csqttTurnTransport !== csqttSavedValues.turnTransport || csqttTurnSubnet !== csqttSavedValues.turnSubnet || csqttTurnIpLimit !== csqttSavedValues.turnIpLimit || csqttCustomTurnIps.trim() !== csqttSavedValues.customTurnIps || !!csqttPassword || !!csqttVkToken || !!csqttManualHashes} onClick={restartCsqtt}>Применить</Button>}</div>
+          </div><div className="bg-card relative z-10 -mx-4 flex shrink-0 justify-end gap-2 border-t px-4 py-3"><Button variant="outline" onClick={embedded ? requestClose : closeCurrentView}>Отмена</Button><Button disabled={savingCsqtt || !csqttDirty || !!csqttLink.trim() || !validCsqttNumbers || !csqttHost.trim() || !/^\d+$/.test(csqttPort) || Number(csqttPort) < 1 || Number(csqttPort) > 65535 || (csqttHashMode === 'manual' && !csqttHasManualHashes && !csqttManualHashes.trim())} onClick={async () => { await saveCsqttSettings(); void refreshModuleSummaries() }}>Сохранить</Button>{csqttRestartRequired && <Button disabled={savingCsqtt || csqttDirty} onClick={restartCsqtt}>Применить</Button>}</div>
         </div> : <div className="space-y-3">
           <div className="space-y-1.5">
             <div className="text-muted-foreground px-1 text-xs font-medium uppercase tracking-wide">Основные ядра</div>
@@ -691,8 +739,238 @@ export function CoreManageModal({ onSwitchCore, onOpenUpdate, onRefreshStatus }:
             </div>
           </div>
         </div>}
-      </DialogContent>
-    </Dialog>
+    </>
+  )
+
+  return (
+    <>
+    {embedded ? (
+      <section className="kit-overview">
+        <h2><IconCpu size={19}/> Ядра</h2>
+        <div className="kit-grid kit-engines">
+              {CORES.map((core) => {
+                const isActive = currentCore === core.id
+                const isInstalled = availableCores.includes(core.id)
+                const version = coreVersions[core.id]
+                const isRunningCore = isActive && serviceStatus === 'running'
+                return (
+          <article key={core.id} className={cn("kit-card",isActive && "kit-current")}>
+            <div className="kit-top">
+              <span className="kit-icon">{core.id === 'xray' ? <IconRoute/> : <IconLayersIntersect/>}</span>
+              <strong>{core.label}</strong>
+                      <span className="inline-flex items-center gap-1.5 text-sm">
+                        <span
+                          className={cn(
+                            'size-2 shrink-0 rounded-full',
+                            isRunningCore ? 'bg-emerald-400' : isActive ? 'bg-amber-400' : 'bg-muted-foreground/50',
+                          )}
+                        />
+                        <span className={isRunningCore ? 'font-medium text-emerald-400' : 'text-muted-foreground'}>
+                          {isRunningCore ? 'Активно' : isActive ? 'Остановлено' : 'Не активно'}
+                        </span>
+                      </span>
+                    </div>
+            <div className="kit-detail">{isInstalled ? formatVersion(version) || 'Установлено' : 'Не установлено'}</div>
+            <div className="kit-actions">
+              {isActive && <Button size="sm" disabled={controlPending} onClick={() => void controlService(isRunningCore ? 'hardRestart' : 'start')}>{isRunningCore ? 'Перезапустить' : 'Запустить'}</Button>}
+                      {isActive ? (
+                        <>
+                          <Button size="sm" variant="outline" disabled={controlPending} onClick={() => onOpenUpdate(core.id)}>
+                            Обновить
+                          </Button>
+                {isRunningCore && <DropdownMenu>
+                            <DropdownMenuTrigger
+                              render={
+                                <Button size="icon-sm" variant="outline" aria-label={`Действия ${core.label}`} disabled={controlPending}>
+                                  <IconDots size={15} />
+                                </Button>
+                              }
+                            />
+                            <DropdownMenuContent align="end" className="min-w-40">
+                {isRunningCore && (
+                                <>
+
+                                  <DropdownMenuItem onClick={() => void controlService('stop')}>Остановить</DropdownMenuItem>
+                                </>
+
+                              )}
+                            </DropdownMenuContent>
+                </DropdownMenu>}
+                        </>
+              ) : isInstalled ? (
+                        <>
+                          <Button size="sm" disabled={controlPending} onClick={() => onSwitchCore(core.id)}>
+                            Переключить
+                          </Button>
+                <Button size="sm" variant="outline" disabled={controlPending} onClick={() => onOpenUpdate(core.id)}>Обновить</Button>
+                        </>
+                      ) : (
+                        <Button size="sm" variant="outline" disabled={controlPending} onClick={() => onOpenUpdate(core.id)}>
+                          Установить
+                        </Button>
+                      )}
+                    </div>
+          </article>
+                )
+              })}
+            </div>
+        <h2><IconPuzzle size={19}/> Модули</h2>
+        <div className="kit-grid kit-modules">
+              {[
+                {
+                  id: 'csqtt' as const,
+                  name: 'CSQTT',
+                  version: formatVersion(csqttStatus?.clientVersion),
+                  subtitle: 'Туннель через VK TURN',
+                  installed: !!csqttStatus?.installed,
+                  running: !!(csqttStatus?.ready || (csqttStatus?.running && csqttStatus?.interface)),
+                  statusText: csqttStatus?.ready || (csqttStatus?.running && csqttStatus?.interface)
+                    ? 'Работает'
+                    : csqttStatus?.installed
+                      ? 'Остановлен'
+                      : 'Не установлен',
+                  info: [
+                    csqttSummary?.profileName,
+                    csqttSummary?.transport,
+                    csqttSummary?.workers ? `${csqttSummary.workers} пот.` : null,
+                  ].filter(Boolean).join(' · ') || (csqttStatus?.interface ? 'Интерфейс csqtt0 активен' : 'Интерфейс отключён'),
+                  hint: csqttStatus?.interface ? 'Интерфейс csqtt0 подключён' : 'Интерфейс csqtt0 отключён',
+                  onConfigure: () => void openCsqttSettings(),
+                  onToggle: () => void controlCsqtt(csqttStatus?.running ? 'stop' : 'start'),
+                  onRestart: () => void controlCsqtt('restart'),
+                  onManage: () => void manageAddon('csqtt', csqttStatus?.installed ? 'remove' : 'install'),
+                },
+                {
+                  id: 'wdtt-plus' as const,
+                  name: 'WDTT Plus',
+                  version: formatVersion(wdttStatus?.clientVersion),
+                  subtitle: 'Локальный SOCKS5 · UDP',
+                  installed: !!wdttStatus?.installed,
+                  running: !!wdttStatus?.ready,
+                  statusText: wdttStatus?.ready ? 'Работает' : wdttStatus?.installed ? 'Остановлен' : 'Не установлен',
+                  info: [
+                    wdttSummary ? (wdttSummary.rtNetwork ? 'TCP/TLS' : 'DTLS · UDP') : null,
+                    wdttSummary?.workers ? `${wdttSummary.workers} пот.` : null,
+                    wdttStatus?.attached ? 'Подключён к ядру' : 'Не подключён к ядру',
+                  ].filter(Boolean).join(' · '),
+                  hint: wdttStatus?.attached ? 'Узел подключён к ядру маршрутизации' : 'Узел не подключён к ядру',
+                  onConfigure: () => setEditingWdtt(true),
+                  onToggle: () => void controlWdtt(wdttStatus?.running ? 'stop' : 'start'),
+                  onRestart: () => void controlWdtt('restart'),
+                  onManage: () => void manageAddon('wdtt-plus', wdttStatus?.installed ? 'remove' : 'install'),
+                },
+                {
+                  id: 'nfqws2' as const,
+                  name: 'nfqws2 · zapret2',
+                  version: formatVersion(nfqwsStatus?.version),
+                  subtitle: nfqwsStatus?.strategyName || 'Обход DPI на прямом WAN',
+                  installed: !!nfqwsStatus?.installed,
+                  running: !!nfqwsStatus?.running,
+                  statusText: nfqwsStatus?.running ? 'Работает' : nfqwsStatus?.installed ? 'Остановлен' : 'Не установлен',
+                  info: [
+                    nfqwsStatus?.strategyMode === 'tcp' ? 'TCP' : 'TCP + QUIC',
+                    nfqwsCheck && !nfqwsCheck.stale
+                      ? `TCP ${nfqwsTcp}/${nfqwsRequired} · QUIC ${nfqwsQuic}/${nfqwsRequiredQuic}`
+                      : 'Не проверено',
+                  ].join(' · '),
+                  hint: nfqwsCheck?.checkedAt
+                    ? `Последняя проверка: ${new Date(nfqwsCheck.checkedAt).toLocaleString('ru-RU')}`
+                    : 'Проверка стратегии ещё не выполнялась',
+                  onConfigure: () => setEditingNfqws(true),
+                  onToggle: () => void controlNfqws(nfqwsStatus?.running ? 'stop' : 'start'),
+                  onRestart: null,
+                  onManage: () => void manageAddon('nfqws2', nfqwsStatus?.installed ? 'remove' : 'install'),
+                },
+              ].map((mod) => (
+          <article key={mod.id} className="kit-card">
+            <div className="kit-top">
+              <span className="kit-icon"><ProtocolIcon id={mod.id} size={22} /></span>
+              <strong>{mod.name}</strong>
+                    <span className="inline-flex items-center gap-1.5 text-sm">
+                      <span
+                        className={cn(
+                          'size-2 shrink-0 rounded-full',
+                          mod.running ? 'bg-emerald-400' : mod.installed ? 'bg-amber-400' : 'bg-muted-foreground/50',
+                        )}
+                      />
+                      <span className={mod.running ? 'font-medium text-emerald-400' : 'text-muted-foreground'}>
+                        {mod.statusText}
+                      </span>
+                    </span>
+                  </div>
+            <div className="kit-detail" title={mod.subtitle}>
+              {mod.installed && mod.version && <span>{mod.version}</span>}
+              <span className="kit-subtitle truncate">{mod.subtitle}</span>
+            </div>
+            {mod.installed && <div className="kit-info truncate" title={mod.hint}>{mod.info}</div>}
+            <div className="kit-actions">
+                    {mod.installed ? (
+                      <>
+                        <Button size="sm" variant="secondary" onClick={mod.onConfigure}>
+                          Настроить
+                        </Button>
+                        <DropdownMenu>
+                          <DropdownMenuTrigger
+                            render={
+                              <Button size="icon-sm" variant="outline" aria-label={`Действия ${mod.name}`} disabled={controlPending}>
+                                <IconDots size={15} />
+                              </Button>
+                            }
+                          />
+                          <DropdownMenuContent align="end" className="min-w-40">
+                            {mod.onRestart && mod.running && (
+                              <DropdownMenuItem onClick={mod.onRestart}>Перезагрузить</DropdownMenuItem>
+                            )}
+                            <DropdownMenuItem onClick={mod.onToggle}>
+                              {mod.running ? 'Остановить' : 'Запустить'}
+                            </DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem variant="destructive" onClick={mod.onManage}>
+                              Удалить модуль
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </>
+                    ) : (
+                      <Button size="sm" variant="outline" disabled={controlPending} onClick={mod.onManage}>
+                        Установить
+                      </Button>
+                    )}
+                  </div>
+          </article>
+              ))}
+            </div>
+        {editing && <Dialog open onOpenChange={open=>{if(!open) requestClose()}}>
+          <DialogContent className="kit-editor" style={{width: editingCsqtt ? 760 : editingWdtt ? 680 : 960}} showCloseButton={false}>
+            <DialogHeader className="kit-heading">
+              <DialogTitle>{editingCsqtt ? 'CSQTT' : editingWdtt ? 'WDTT Plus' : 'nfqws2 · zapret2'}</DialogTitle>
+              <Button variant="ghost" size="icon-sm" aria-label="Закрыть настройки" onClick={requestClose}><IconX/></Button>
+            </DialogHeader>
+            {mainBody}
+            <AlertDialog open={discard} onOpenChange={setDiscard}>
+              <AlertDialogContent size="sm">
+                <AlertDialogHeader><AlertDialogTitle>Закрыть без сохранения?</AlertDialogTitle>
+                <AlertDialogDescription>Изменения настроек модуля будут потеряны.</AlertDialogDescription></AlertDialogHeader>
+                <AlertDialogFooter><Button variant="outline" onClick={()=>setDiscard(false)}>Продолжить</Button>
+                <Button variant="destructive" onClick={()=>{setDiscard(false);close()}}>Сбросить изменения</Button></AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+          </DialogContent>
+        </Dialog>}
+      </section>
+    ) : (
+      <Dialog open={modals.showCoreManageModal} onOpenChange={(open) => !open && closeCurrentView()}>
+        <DialogContent showCloseButton={!editingCsqtt && !editingWdtt && !editingNfqws} className={editingCsqtt ? 'flex! max-h-[95dvh] max-w-[min(96vw,960px)]! flex-col gap-2 overflow-hidden p-4! pb-0!' : editingWdtt ? 'flex! max-h-[95dvh] max-w-[min(96vw,900px)]! flex-col overflow-hidden pb-0!' : editingNfqws ? 'flex! max-h-[95dvh] max-w-[min(96vw,860px)]! flex-col gap-3 overflow-hidden p-4' : 'max-w-[min(96vw,760px)]!'}>
+          {(editingCsqtt || editingWdtt || editingNfqws) && <Button variant="ghost" size="icon" className="text-ring hover:bg-muted! absolute top-4 right-4 transition-colors hover:text-foreground" aria-label="Вернуться к управлению ядром" onClick={closeCurrentView}><IconX className="size-6" /></Button>}
+          <DialogHeader className="shrink-0">
+            <DialogTitle className={`flex items-center gap-2 ${editingNfqws ? 'pr-8' : 'pb-3'}`}>
+              <IconCpu size={24} className="text-chart-2" /> {editingWdtt ? 'Настройка WDTT Plus · Экспериментальный' : editingCsqtt ? 'Настройка CSQTT' : editingNfqws ? 'Настройка nfqws2' : 'Управление ядром'}
+            </DialogTitle>
+          </DialogHeader>
+          {mainBody}
+        </DialogContent>
+      </Dialog>
+    )}
     <Dialog open={turnPickerOpen} onOpenChange={setTurnPickerOpen}>
       <DialogContent className="flex! max-h-[95dvh] max-w-[min(96vw,560px)]! flex-col gap-3 overflow-hidden p-5!">
         <DialogHeader><DialogTitle>Выбор TURN подсетей</DialogTitle></DialogHeader>

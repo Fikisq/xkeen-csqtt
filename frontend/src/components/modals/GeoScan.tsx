@@ -31,9 +31,9 @@ const CORES = ['xray', 'mihomo'] as const
 const KINDS = ['domain', 'ip'] as const
 const LABEL = { domain: 'GeoSite', ip: 'GeoIP', xray: 'Xray', mihomo: 'Mihomo' } as const
 
-export function GeoScanModal({ embedded = false }: { embedded?: boolean } = {}) {
+export function GeoScanModal({ embedded = false, compactCatalog = false }: { embedded?: boolean; compactCatalog?: boolean } = {}) {
   const { modals, dispatch } = useModalContext()
-  const content = <DatGeoFiles />
+  const content = <DatGeoFiles compactCatalog={compactCatalog} />
 
   if (embedded) return content
   return (
@@ -68,7 +68,7 @@ function coreBadgeClass(cores: Core[]) {
   return 'border border-sky-500/35 bg-sky-500/15 text-sky-700 dark:text-sky-400'
 }
 
-function DatGeoFiles() {
+function DatGeoFiles({ compactCatalog = false }: { compactCatalog?: boolean }) {
   const { showToast, state } = useAppContext()
   const preferred: Core = state.currentCore === 'mihomo' ? 'mihomo' : 'xray'
   const [core, setCore] = useState<Core>(preferred)
@@ -324,139 +324,485 @@ function DatGeoFiles() {
     return <span className="text-muted-foreground text-sm">Совпадений нет</span>
   }
 
+  const uniqueFilesForActiveKind = Array.from(new Set(CORES.flatMap((c) => catalog[c][geoType])))
+
   return (
-    <div className="grid grid-cols-1 gap-3 lg:min-h-[calc(100dvh-84px)] lg:grid-cols-[290px_minmax(0,1fr)] xl:grid-cols-[310px_minmax(0,1fr)]">
-      {/* Left unified catalog (Xray & Mihomo together, color-coded by core) */}
-      <aside className="border-border bg-card flex flex-col gap-4 rounded-xl border p-4">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-ui-section flex items-center gap-2 font-semibold">
-            <IconDatabase size={18} className="text-primary" />
-            Геофайлы
-          </h2>
-          <Button
-            size="sm"
-            variant="outline"
-            title="Обновить список баз"
-            aria-label="Обновить список"
-            disabled={busy}
-            onClick={() => void loadGeoFiles()}
-          >
-            <IconRefresh size={16} />
-          </Button>
-        </div>
+    <div
+      className={cn(
+        compactCatalog
+          ? 'flex min-w-0 flex-col gap-3'
+          : 'grid grid-cols-1 gap-3 lg:min-h-[calc(100dvh-84px)] lg:grid-cols-[290px_minmax(0,1fr)] xl:grid-cols-[310px_minmax(0,1fr)]',
+      )}
+    >
+      <input
+        ref={uploadInput}
+        type="file"
+        accept=".dat"
+        className="hidden"
+        aria-label="Загрузить геобазу"
+        onChange={(event) => {
+          const file = event.target.files?.[0]
+          if (file) void upload(file)
+        }}
+      />
 
-        <Button size="sm" className="w-full" disabled={busy} onClick={() => uploadInput.current?.click()}>
-          <IconPlus size={16} />
-          {uploading ? 'Загрузка…' : 'Добавить базу (.dat)'}
-        </Button>
-        <input
-          ref={uploadInput}
-          type="file"
-          accept=".dat"
-          className="hidden"
-          aria-label="Загрузить геобазу"
-          onChange={(event) => {
-            const file = event.target.files?.[0]
-            if (file) void upload(file)
-          }}
-        />
-
-        <div className="space-y-4">
-          {KINDS.map((kind) => {
-            const uniqueFiles = Array.from(new Set(CORES.flatMap((c) => catalog[c][kind])))
-            return (
-              <div key={kind} className="space-y-1.5">
-                <div className="text-muted-foreground flex items-center gap-1.5 px-1 text-xs font-medium uppercase tracking-wide">
-                  {kind === 'domain' ? <IconWorld size={15} /> : <IconServer size={15} />}
-                  <span>
-                    {LABEL[kind]} · {kind === 'domain' ? 'Домены' : 'IP-адреса'}
-                  </span>
+      {compactCatalog ? (
+        /* Simplified single-card GeoFiles layout (1 clean header + unified search + categories/records) */
+        <section className="border-border bg-card flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border md:min-h-[calc(100dvh-24px)]">
+          <div className="border-border/70 space-y-2.5 border-b p-3.5">
+            {/* Row 1: Domain/IP switch + file chips + upload/refresh in ONE compact bar */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="border-border bg-input-background flex items-center gap-0.5 rounded-lg border p-0.5">
+                  {KINDS.map((kind) => {
+                    const isKindActive = !extra && geoType === kind
+                    return (
+                      <button
+                        key={kind}
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          const files = Array.from(new Set(CORES.flatMap((c) => catalog[c][kind])))
+                          const first = files[0] ?? null
+                          const avail = first ? CORES.filter((c) => catalog[c][kind].includes(first)) : [preferred]
+                          const owner = avail.includes(preferred) ? preferred : avail[0]
+                          choose(owner, kind, first)
+                        }}
+                        className={cn(
+                          'inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-sm font-medium transition-colors',
+                          isKindActive
+                            ? 'bg-primary text-primary-foreground shadow-sm'
+                            : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
+                        )}
+                      >
+                        {kind === 'domain' ? <IconWorld size={14} /> : <IconServer size={14} />}
+                        <span>{kind === 'domain' ? 'Домены' : 'IP'}</span>
+                      </button>
+                    )
+                  })}
+                  {preferred === 'mihomo' && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => setExtra('rules')}
+                        className={cn(
+                          'inline-flex cursor-pointer items-center rounded-md px-2.5 py-1 text-sm font-medium transition-colors',
+                          extra === 'rules'
+                            ? 'bg-primary text-primary-foreground shadow-sm'
+                            : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
+                        )}
+                      >
+                        Наборы правил
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => setExtra('info')}
+                        className={cn(
+                          'inline-flex cursor-pointer items-center rounded-md px-2.5 py-1 text-sm font-medium transition-colors',
+                          extra === 'info'
+                            ? 'bg-primary text-primary-foreground shadow-sm'
+                            : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
+                        )}
+                      >
+                        Форматы
+                      </button>
+                    </>
+                  )}
                 </div>
-                <div className="space-y-1">
-                  {uniqueFiles.length === 0 ? (
-                    <p className="text-muted-foreground px-2 py-1.5 text-sm">Нет файлов</p>
-                  ) : (
-                    uniqueFiles.map((file) => {
-                      const available = CORES.filter((c) => catalog[c][kind].includes(file))
+
+                {!extra && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {uniqueFilesForActiveKind.map((file) => {
+                      const available = CORES.filter((c) => catalog[c][geoType].includes(file))
                       const owner = available.includes(preferred) ? preferred : available[0]
-                      const active = !extra && geoType === kind && currentActiveFile === file
+                      const active = currentActiveFile === file
                       return (
                         <button
                           key={file}
                           disabled={busy}
                           type="button"
                           aria-pressed={active}
-                          onClick={() => choose(active ? core : owner, kind, file)}
+                          onClick={() => choose(active ? core : owner, geoType, file)}
                           className={cn(
-                            'flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left text-sm transition-colors',
+                            'inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-sm transition-colors',
                             active
                               ? 'border-primary/70 bg-primary/15 text-foreground font-medium'
-                              : 'border-transparent text-foreground/90 hover:bg-input-background',
+                              : 'border-border/70 bg-input-background/60 text-muted-foreground hover:bg-input-background hover:text-foreground',
                           )}
                         >
-                          <span className="min-w-0 truncate">{file}</span>
-                          <span
-                            className={cn(
-                              'shrink-0 rounded-md px-1.5 py-0.5 text-xs font-medium',
-                              coreBadgeClass([...available]),
-                            )}
-                            title={`Подходит для: ${compatibilityLabel([...available])}`}
-                          >
-                            {compatibilityShort([...available])}
-                          </span>
+                          <span>{file}</span>
                         </button>
                       )
-                    })
-                  )}
+                    })}
+                    <span className="text-muted-foreground pl-1 text-xs tabular-nums">
+                      {categoriesLoading ? 'Загрузка…' : `${categories.length} кат.`}
+                    </span>
+                  </div>
+                )}
+              </div>
 
-                  {kind === 'domain' && (
+              <div className="flex items-center gap-1.5">
+                <Button size="sm" variant="outline" disabled={busy} onClick={() => uploadInput.current?.click()}>
+                  <IconPlus size={15} />
+                  {uploading ? 'Загрузка…' : 'Загрузить .dat'}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  title="Обновить список баз"
+                  aria-label="Обновить список"
+                  disabled={busy}
+                  onClick={() => void loadGeoFiles()}
+                >
+                  <IconRefresh size={15} />
+                </Button>
+              </div>
+            </div>
+
+            {/* Row 2: Single unified search/check bar */}
+            {!extra && currentActiveFile && (
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative min-w-[220px] flex-1">
+                  <Input
+                    value={query}
+                    disabled={busy}
+                    aria-label="Поиск категории или проверка домена / IP"
+                    className="pr-9"
+                    onChange={(e) => setQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !scanning && query.trim()) void scan()
+                    }}
+                    placeholder={
+                      geoType === 'ip'
+                        ? 'Поиск категории или проверка IP (например, ru или 1.1.1.1)…'
+                        : 'Поиск категории или проверка домена (например, youtube или youtube.com)…'
+                    }
+                  />
+                  {query && (
                     <button
                       type="button"
-                      disabled={busy}
-                      aria-pressed={extra === 'rules'}
-                      onClick={() => setExtra('rules')}
-                      className={cn(
-                        'flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left text-sm transition-colors',
-                        extra === 'rules'
-                          ? 'border-primary/70 bg-primary/15 text-foreground font-medium'
-                          : 'border-transparent text-foreground/90 hover:bg-input-background',
-                      )}
+                      onClick={clearSearch}
+                      aria-label="Очистить поиск"
+                      className="text-muted-foreground hover:text-foreground absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer p-0.5"
                     >
-                      <span className="min-w-0 truncate">Наборы правил</span>
-                      <span className={cn('shrink-0 rounded-md px-1.5 py-0.5 text-xs font-medium', coreBadgeClass(['mihomo']))}>
-                        Mihomo
-                      </span>
-                    </button>
-                  )}
-
-                  {kind === 'ip' && (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      aria-pressed={extra === 'info'}
-                      onClick={() => setExtra('info')}
-                      className={cn(
-                        'flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left text-sm transition-colors',
-                        extra === 'info'
-                          ? 'border-primary/70 bg-primary/15 text-foreground font-medium'
-                          : 'border-transparent text-foreground/90 hover:bg-input-background',
-                      )}
-                    >
-                      <span className="min-w-0 truncate">Форматы и размеры</span>
-                      <span className={cn('shrink-0 rounded-md px-1.5 py-0.5 text-xs font-medium', coreBadgeClass(['mihomo']))}>
-                        Mihomo
-                      </span>
+                      <IconX size={15} />
                     </button>
                   )}
                 </div>
+                {currentFiles.length > 1 && (
+                  <label className="text-muted-foreground flex cursor-pointer items-center gap-1.5 text-xs select-none">
+                    <input
+                      type="checkbox"
+                      checked={scanAll}
+                      onChange={(e) => setScanAll(e.target.checked)}
+                      className="accent-primary size-3.5 rounded"
+                    />
+                    Во всех базах ({currentFiles.length})
+                  </label>
+                )}
+                <Button size="sm" onClick={() => void scan()} disabled={uploading || scanning || !query.trim()}>
+                  <IconSearch size={15} />
+                  {scanning ? 'Проверяем…' : 'Проверить'}
+                </Button>
               </div>
-            )
-          })}
-        </div>
-      </aside>
+            )}
 
-      {/* Right workspace */}
-      {extra ? (
+            {!extra && hasResults && (
+              <div className="border-border/60 grid gap-2 border-t pt-2.5 sm:grid-cols-2">
+                {currentFiles
+                  .filter((f) => fileStatuses[f] && fileStatuses[f].status !== 'idle')
+                  .map((file) => {
+                    const status = fileStatuses[file]
+                    return (
+                      <div key={file} className="border-border/60 bg-input-background/70 space-y-2 rounded-lg border p-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate font-medium">{file}</span>
+                          {renderStatusText(status)}
+                        </div>
+                        {status.categories.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {status.categories.map((category) => (
+                              <button
+                                type="button"
+                                key={category}
+                                className="bg-primary/15 text-primary hover:bg-primary/25 cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors"
+                                onClick={() => copyTag(ruleTagFor(file, category, preferred))}
+                                title="Нажмите, чтобы скопировать тег"
+                              >
+                                {category}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+              </div>
+            )}
+          </div>
+
+          {extra ? (
+            <div className="p-4">{extra === 'rules' ? <MihomoGeoFiles /> : <MihomoGeodata />}</div>
+          ) : (
+            currentActiveFile && (
+              <>
+                {categoriesError && (
+                  <p role="alert" className="text-destructive px-4 pt-3 text-sm">
+                    {categoriesError}
+                  </p>
+                )}
+                <div className="grid min-h-[480px] flex-1 grid-cols-1 lg:grid-cols-[240px_minmax(0,1fr)]">
+                  <div className="border-border/70 flex max-h-[300px] flex-col overflow-y-auto border-b p-2 lg:max-h-[calc(100vh-205px)] lg:border-r lg:border-b-0">
+                    {categoriesLoading ? (
+                      <span className="text-muted-foreground p-2 text-sm">Загрузка категорий…</span>
+                    ) : filteredCategories.length ? (
+                      <div className="space-y-0.5">
+                        {filteredCategories.map((item) => {
+                          const active = selectedCategory === item.name
+                          return (
+                            <button
+                              type="button"
+                              key={item.name}
+                              onClick={() => {
+                                setSelectedCategory(item.name)
+                                setRecordsPage(0)
+                              }}
+                              className={cn(
+                                'flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left text-sm transition-colors',
+                                active
+                                  ? 'border-primary bg-primary text-primary-foreground font-medium'
+                                  : 'border-transparent text-foreground hover:bg-input-background',
+                              )}
+                            >
+                              <span className="min-w-0 truncate">{item.name}</span>
+                              <span
+                                className={cn(
+                                  'shrink-0 font-mono text-xs tabular-nums',
+                                  active ? 'text-primary-foreground/85' : 'text-muted-foreground',
+                                )}
+                              >
+                                {item.count}
+                              </span>
+                            </button>
+                          )
+                        })}
+                      </div>
+                    ) : (
+                      <span className="text-muted-foreground p-2 text-sm">
+                        Категории не найдены — нажмите «Проверить»
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex min-w-0 flex-col">
+                    {selectedCategory ? (
+                      <>
+                        <div className="border-border/60 bg-input-background/40 flex flex-wrap items-center justify-between gap-2 border-b px-3.5 py-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <code className="border-border bg-input-background rounded-md border px-2.5 py-1 font-mono text-sm">
+                              {ruleTagFor(currentActiveFile, selectedCategory, preferred)}
+                            </code>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => copyTag(ruleTagFor(currentActiveFile, selectedCategory, preferred))}
+                            >
+                              <IconCopy size={14} />
+                              Скопировать
+                            </Button>
+                          </div>
+
+                          <div className="flex items-center gap-2 text-sm">
+                            <span className="text-muted-foreground tabular-nums">
+                              {recordsTotal} записей · {recordsPage + 1}/{totalPages}
+                            </span>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={recordsLoading || recordsPage === 0}
+                              onClick={() => setRecordsPage((p) => p - 1)}
+                            >
+                              Назад
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={recordsLoading || (recordsPage + 1) * 100 >= recordsTotal}
+                              onClick={() => setRecordsPage((p) => p + 1)}
+                            >
+                              Далее
+                            </Button>
+                          </div>
+                        </div>
+
+                        <div className="max-h-[420px] flex-1 overflow-y-auto p-3 lg:max-h-[calc(100vh-260px)]">
+                          {recordsLoading ? (
+                            <div className="text-muted-foreground p-2 text-sm">Загрузка записей…</div>
+                          ) : records.length ? (
+                            <div className="divide-border/40 border-border/60 bg-input-background/40 divide-y rounded-lg border">
+                              {records.map((row, idx) => (
+                                <div
+                                  key={`${row.kind}-${row.value}-${idx}`}
+                                  className="hover:bg-input-background/80 flex items-center justify-between gap-3 px-3 py-1.5 font-mono text-sm transition-colors"
+                                >
+                                  <div className="flex min-w-0 items-center gap-2.5">
+                                    <span className="bg-card text-muted-foreground border-border/60 shrink-0 rounded border px-1.5 py-0.5 text-xs">
+                                      {row.kind}
+                                    </span>
+                                    <span className="min-w-0 truncate">{row.value}</span>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => copyTag(row.value)}
+                                    className="text-muted-foreground hover:text-foreground shrink-0 cursor-pointer p-1 transition-colors"
+                                    title="Скопировать значение"
+                                    aria-label={`Скопировать ${row.value}`}
+                                  >
+                                    <IconCopy size={14} />
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <div className="text-muted-foreground p-2 text-sm">Записей нет</div>
+                          )}
+                        </div>
+                      </>
+                    ) : (
+                      <div className="text-muted-foreground flex flex-1 items-center justify-center p-6 text-sm">
+                        Выберите категорию слева, чтобы посмотреть записи
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </>
+            )
+          )}
+        </section>
+      ) : (
+        /* Left unified catalog (Xray & Mihomo together, color-coded by core) */
+        <aside className="border-border bg-card flex flex-col gap-4 rounded-xl border p-4">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-ui-section flex items-center gap-2 font-semibold">
+              <IconDatabase size={18} className="text-primary" />
+              Геофайлы
+            </h2>
+            <Button
+              size="sm"
+              variant="outline"
+              title="Обновить список баз"
+              aria-label="Обновить список"
+              disabled={busy}
+              onClick={() => void loadGeoFiles()}
+            >
+              <IconRefresh size={16} />
+            </Button>
+          </div>
+
+          <Button size="sm" className="w-full" disabled={busy} onClick={() => uploadInput.current?.click()}>
+            <IconPlus size={16} />
+            {uploading ? 'Загрузка…' : 'Добавить базу (.dat)'}
+          </Button>
+
+          <div className="space-y-4">
+            {KINDS.map((kind) => {
+              const uniqueFiles = Array.from(new Set(CORES.flatMap((c) => catalog[c][kind])))
+              return (
+                <div key={kind} className="space-y-1.5">
+                  <div className="text-muted-foreground flex items-center gap-1.5 px-1 text-xs font-medium uppercase tracking-wide">
+                    {kind === 'domain' ? <IconWorld size={15} /> : <IconServer size={15} />}
+                    <span>
+                      {LABEL[kind]} · {kind === 'domain' ? 'Домены' : 'IP-адреса'}
+                    </span>
+                  </div>
+                  <div className="space-y-1">
+                    {uniqueFiles.length === 0 ? (
+                      <p className="text-muted-foreground px-2 py-1.5 text-sm">Нет файлов</p>
+                    ) : (
+                      uniqueFiles.map((file) => {
+                        const available = CORES.filter((c) => catalog[c][kind].includes(file))
+                        const owner = available.includes(preferred) ? preferred : available[0]
+                        const active = !extra && geoType === kind && currentActiveFile === file
+                        return (
+                          <button
+                            key={file}
+                            disabled={busy}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => choose(active ? core : owner, kind, file)}
+                            className={cn(
+                              'flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left text-sm transition-colors',
+                              active
+                                ? 'border-primary/70 bg-primary/15 text-foreground font-medium'
+                                : 'border-transparent text-foreground/90 hover:bg-input-background',
+                            )}
+                          >
+                            <span className="min-w-0 truncate">{file}</span>
+                            <span
+                              className={cn(
+                                'shrink-0 rounded-md px-1.5 py-0.5 text-xs font-medium',
+                                coreBadgeClass([...available]),
+                              )}
+                              title={`Подходит для: ${compatibilityLabel([...available])}`}
+                            >
+                              {compatibilityShort([...available])}
+                            </span>
+                          </button>
+                        )
+                      })
+                    )}
+
+                    {kind === 'domain' && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        aria-pressed={extra === 'rules'}
+                        onClick={() => setExtra('rules')}
+                        className={cn(
+                          'flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left text-sm transition-colors',
+                          extra === 'rules'
+                            ? 'border-primary/70 bg-primary/15 text-foreground font-medium'
+                            : 'border-transparent text-foreground/90 hover:bg-input-background',
+                        )}
+                      >
+                        <span className="min-w-0 truncate">Наборы правил</span>
+                        <span className={cn('shrink-0 rounded-md px-1.5 py-0.5 text-xs font-medium', coreBadgeClass(['mihomo']))}>
+                          Mihomo
+                        </span>
+                      </button>
+                    )}
+
+                    {kind === 'ip' && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        aria-pressed={extra === 'info'}
+                        onClick={() => setExtra('info')}
+                        className={cn(
+                          'flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left text-sm transition-colors',
+                          extra === 'info'
+                            ? 'border-primary/70 bg-primary/15 text-foreground font-medium'
+                            : 'border-transparent text-foreground/90 hover:bg-input-background',
+                        )}
+                      >
+                        <span className="min-w-0 truncate">Форматы и размеры</span>
+                        <span className={cn('shrink-0 rounded-md px-1.5 py-0.5 text-xs font-medium', coreBadgeClass(['mihomo']))}>
+                          Mihomo
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </aside>
+      )}
+
+      {/* Right workspace (only in classic 2-column mode) */}
+      {!compactCatalog && (extra ? (
         <section className="border-border bg-card min-w-0 rounded-xl border p-4">
           {extra === 'rules' ? <MihomoGeoFiles /> : <MihomoGeodata />}
         </section>
@@ -726,7 +1072,7 @@ function DatGeoFiles() {
             </div>
           </section>
         )
-      )}
+      ))}
     </div>
   )
 }

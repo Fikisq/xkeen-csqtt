@@ -17,16 +17,17 @@ interface DnsRow { id: string; status: string; local: string[]; encrypted: strin
 function status(item?: Probe) {
   if (!item) return <span className="text-muted-foreground">—</span>
   return <span className={item.ok ? 'text-green-400' : 'text-red-400'} title={item.error}>
-    {item.ok ? '✓' : '✕'} {item.status ? `HTTP ${item.status}` : item.errorStage === 'dns' ? 'Ошибка DNS' : /timeout|deadline/i.test(item.error || '') ? 'Тайм-аут' : 'Нет ответа'}
+    {item.ok ? '✓' : '✕'} {item.status ? `HTTP\u00a0${item.status}` : item.errorStage === 'dns' ? 'Ошибка DNS' : /timeout|deadline/i.test(item.error || '') ? 'Тайм-аут' : 'Нет ответа'}
   </span>
 }
 
-export function NfqwsResources({ active, disabled, report, onSaved, onCheck }: {
+export function NfqwsResources({ onDirty, active, disabled, report, onSaved, onCheck }: { onDirty?: (v:boolean)=>void;
   active: boolean; disabled: boolean; report?: { checkedAt?: string; results?: Probe[] } | null
   onSaved: (value: ResourceConfiguration) => void; onCheck: () => void
 }) {
   const [value, setValue] = useState<ResourceConfiguration | null>(null)
   const [dirty, setDirty] = useState(false)
+  useEffect(()=>onDirty?.(dirty),[dirty,onDirty])
   const [busy, setBusy] = useState(false)
   const [dns, setDns] = useState<DnsRow[]>([])
   const [stamp, setStamp] = useState('')
@@ -81,25 +82,27 @@ export function NfqwsResources({ active, disabled, report, onSaved, onCheck }: {
   if (!value) return <p className="text-muted-foreground text-sm">{error || 'Загрузка ресурсов…'}</p>
   return <div className="space-y-3">
     <div className="overflow-x-auto rounded-lg border bg-card">
-      <table className="w-full min-w-[500px] text-left text-sm">
-        <thead className="bg-card"><tr>
+      <table className="w-full text-left text-sm">
+        <thead className="bg-card max-sm:hidden"><tr>
           <th className="px-3 py-2 font-medium">Ресурс<SettingInfo label="Выбор ресурсов">Переключатели задают сайты для проверки и подбора. TCP должен работать у всех выбранных сайтов; для TCP + QUIC нужен хотя бы один ответ HTTP/3. Сохранение выбора не меняет работающую стратегию.</SettingInfo></th>
           <th className="px-3 py-2 font-medium">DNS<SettingInfo label="Диагностика DNS">Сравниваются IPv4-ответы системного DNS роутера и Cloudflare DoH. Разные адреса возможны из-за CDN и не доказывают подмену. Эта диагностика идёт по маршруту роутера, отдельно от проверки стратегии через WAN. Настройки DNS не меняются.</SettingInfo></th>
           <th className="px-3 py-2 font-medium">TCP / TLS</th><th className="px-3 py-2 font-medium">QUIC</th><th aria-label="Действия" />
         </tr></thead>
-        <tbody>{value.sites.map(site => {
+        <tbody className="max-sm:block max-sm:divide-y">{value.sites.map(site => {
           const row = dns.find(item => item.id === site.id)
           const tcp = report?.results?.find(item => item.url === site.url && item.protocol === 'tcp')
           const quic = report?.results?.find(item => item.url === site.url && item.protocol === 'h3')
-          return <tr key={site.id} className="border-t">
-            <th className="px-3 py-2 font-medium"><label className="flex items-center gap-3" title={site.url}><Switch aria-label={`Проверять ${site.name}`} checked={value.config.selected.includes(site.id)} disabled={disabled || busy} onCheckedChange={checked => update({ ...value.config, selected: checked ? [...value.config.selected,site.id] : value.config.selected.filter(id => id !== site.id) })} />{site.name}</label></th>
-            <td className="px-3 py-2">
-              {row ? <details><summary className={`cursor-pointer ${row.status === 'resolved' ? 'text-green-400' : 'text-yellow-400'}`}>
+          return <tr key={site.id} className="border-t max-sm:grid max-sm:grid-cols-2 max-sm:gap-x-3 max-sm:gap-y-1.5 max-sm:border-t-0 max-sm:p-3">
+            <th className="px-3 py-2 font-medium max-sm:col-span-2 max-sm:p-0"><label className="flex items-center gap-3" title={site.url}><Switch aria-label={`Проверять ${site.name}`} checked={value.config.selected.includes(site.id)} disabled={disabled || busy} onCheckedChange={checked => update({ ...value.config, selected: checked ? [...value.config.selected,site.id] : value.config.selected.filter(id => id !== site.id) })} /><span className="min-w-0 break-words">{site.name}</span></label></th>
+            <td className="px-3 py-2 max-sm:col-span-2 max-sm:p-0 max-sm:text-xs">
+              <span className="text-muted-foreground mr-1.5 sm:hidden">DNS:</span>
+              {row ? <details className="inline-block align-top"><summary className={`cursor-pointer ${row.status === 'resolved' ? 'text-green-400' : 'text-yellow-400'}`}>
                 {row.status === 'resolved' ? '✓ Ответ есть' : row.status === 'different' ? 'Адреса различаются' : row.status === 'local-failure' ? 'Нет локального ответа' : 'Не подтверждён'}
               </summary><div className="mt-1 max-w-64 break-words text-xs text-muted-foreground">Роутер: {row.local.join(', ') || row.localError || 'Нет IPv4'}<br />DoH: {row.encrypted.join(', ') || row.encryptedError || 'Нет IPv4'}</div></details> : <span className="text-muted-foreground">{tcp?.errorStage === 'dns' ? '✕ Ошибка DNS' : '—'}</span>}
             </td>
-            <td className="px-3 py-2">{status(tcp)}</td><td className="px-3 py-2">{status(quic)}</td>
-            <td className="px-2 py-2">{value.config.custom.some(item => item.id === site.id) && <div className="flex gap-1">
+            <td className="px-3 py-2 max-sm:p-0 max-sm:text-xs"><span className="text-muted-foreground mr-1 sm:hidden">TCP:</span>{status(tcp)}</td>
+            <td className="px-3 py-2 max-sm:p-0 max-sm:text-xs"><span className="text-muted-foreground mr-1 sm:hidden">QUIC:</span>{status(quic)}</td>
+            <td className="px-2 py-2 max-sm:col-span-2 max-sm:p-0">{value.config.custom.some(item => item.id === site.id) && <div className="flex gap-1">
               <Button size="sm" variant="ghost" disabled={disabled || busy} onClick={() => {setEditing(site.id);setName(site.name);setAddress(site.url)}}>Изменить</Button>
               <Button size="sm" variant="ghost" disabled={disabled || busy} onClick={() => {update({...value.config,custom:value.config.custom.filter(item => item.id !== site.id),selected:value.config.selected.filter(id => id !== site.id)});if (editing === site.id) {setEditing(null);setName('');setAddress('')}}}>Удалить</Button>
             </div>}</td>
@@ -107,9 +110,9 @@ export function NfqwsResources({ active, disabled, report, onSaved, onCheck }: {
         })}</tbody>
       </table>
     </div>
-    <form className="flex flex-wrap items-center gap-2" onSubmit={event => {event.preventDefault();addResource()}}>
-      <input aria-label="Название ресурса" placeholder="Название ресурса" maxLength={60} className="h-8 min-w-32 flex-1 rounded-md border bg-input-background px-2 text-sm" disabled={disabled || busy} value={name} onChange={event => setName(event.target.value)} />
-      <input aria-label="Адрес ресурса" placeholder="Домен или https://…" maxLength={2048} className="h-8 min-w-48 flex-[2] rounded-md border bg-input-background px-2 text-sm" disabled={disabled || busy} value={address} onChange={event => setAddress(event.target.value)} />
+    <form className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center" onSubmit={event => {event.preventDefault();addResource()}}>
+      <input aria-label="Название ресурса" placeholder="Название ресурса" maxLength={60} className="h-9 w-full rounded-md border bg-input-background px-2.5 text-sm sm:h-8 sm:min-w-32 sm:flex-1" disabled={disabled || busy} value={name} onChange={event => setName(event.target.value)} />
+      <input aria-label="Адрес ресурса" placeholder="Домен или https://…" maxLength={2048} className="h-9 w-full rounded-md border bg-input-background px-2.5 text-sm sm:h-8 sm:min-w-48 sm:flex-[2]" disabled={disabled || busy} value={address} onChange={event => setAddress(event.target.value)} />
       <Button type="submit" size="sm" variant="outline" disabled={disabled || busy || !name.trim() || !address.trim() || (!editing && value.config.custom.length >= 5)}>{editing ? 'Изменить ресурс' : 'Добавить ресурс'}</Button>
       {editing && <Button type="button" size="sm" variant="ghost" onClick={() => {setEditing(null);setName('');setAddress('')}}>Отмена</Button>}
       <SettingInfo label="Свои ресурсы">Можно добавить до пяти HTTPS-ресурсов, изменить адрес или удалить строку. Они участвуют в проверке после «Сохранить ресурсы». Тайм-аут не доказывает блокировку, а отсутствие HTTP/3 не мешает работе сайта по TCP.</SettingInfo>

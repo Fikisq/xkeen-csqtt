@@ -19,19 +19,33 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import {
+  IconActivity,
+  IconActivityHeartbeat,
+  IconAdjustments,
+  IconArrowsShuffle,
   IconCheck,
+  IconCloudDownload,
   IconCode,
   IconCpu,
   IconDeviceFloppy,
   IconDotsFilled,
   IconDownload,
   IconExternalLinkFilled,
+  IconFileCode,
   IconFilePlus,
   IconFileText,
+  IconHistory,
+  IconLayoutDashboard,
+  IconLayoutSidebarLeftCollapse,
+  IconLayoutSidebarLeftExpand,
+  IconMenu2,
   IconPencil,
   IconRefresh,
+  IconRoute,
+  IconShieldLock,
   IconTerminal2,
   IconTrash,
+  IconWorld,
   IconX,
 } from '@tabler/icons-react'
 import * as jsyaml from 'js-yaml'
@@ -47,6 +61,7 @@ import { enableXrayRoutingCards } from '../../lib/xraySubscription'
 import { createXrayRoutingQueue, rebaseXrayRouting } from '../../lib/xrayRoutingQueue'
 import { applyEdits, modify, parse as parseJsonc } from 'jsonc-parser'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from '../ui/context-menu'
+import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '../ui/alert-dialog'
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from '../ui/input-group'
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover'
 import type { CodeMirrorRef } from './CodeMirror'
@@ -56,6 +71,10 @@ const GeoFilesPanel = lazyLoad(() => import('../modals/GeoScan'), 'GeoScanModal'
 const AutoSwitchPanel = lazyLoad(() => import('./AutoSwitchPanel'), 'AutoSwitchPanel')
 const UnifiedSubscriptions = lazyLoad(() => import('../modals/XraySubscriptions'), 'UnifiedSubscriptions')
 const PanelSettingsView = lazyLoad(() => import('../modals/Settings'), 'SettingsModal')
+const DashboardPanelView = lazyLoad(() => import('../modals/Settings'), 'DashboardPanel')
+const DiagnosticsPanelView = lazyLoad(() => import('../modals/ConnectionDiagnostics'), 'DiagnosticsPanel')
+const CoreManagePanelView = lazyLoad(() => import('../modals/CoreManagement'), 'CoreManageModal')
+const DnsPanelView = lazyLoad(() => import('./DnsPanel'), 'DnsPanel')
 const PanelReleases = lazyLoad(() => import('../modals/PanelReleases'), 'PanelReleases')
 const EntwareTerminal = lazyLoad(() => import('../modals/EntwareTerminal'), 'EntwareTerminal')
 const BackupsModal = lazyLoad(() => import('../modals/Backups'), 'BackupsModal')
@@ -300,8 +319,8 @@ export function ConfigPanel({ onOpenTemplate, onRefreshConfigs, editorRef, confi
 
   const [, setIsEditorMounted] = useState(false)
 
-  type PanelId = 'selectors' | 'connections' | 'subscriptions' | 'config' | 'backups' | 'geofiles' | 'autoswitch' | 'panel'
-  const VALID_PANELS: PanelId[] = ['selectors', 'connections', 'subscriptions', 'config', 'backups', 'geofiles', 'autoswitch', 'panel']
+  type PanelId = 'dashboard' | 'selectors' | 'connections' | 'subscriptions' | 'config' | 'backups' | 'geofiles' | 'autoswitch' | 'dns' | 'diagnostics' | 'logs' | 'cores' | 'panel'
+  const VALID_PANELS: PanelId[] = ['dashboard', 'selectors', 'connections', 'subscriptions', 'config', 'backups', 'geofiles', 'autoswitch', 'dns', 'diagnostics', 'logs', 'cores', 'panel']
   const readInitialPanel = (): PanelId => {
     if (typeof window !== 'undefined') {
       const hash = window.location.hash.replace(/^#/, '') as PanelId
@@ -330,13 +349,75 @@ export function ConfigPanel({ onOpenTemplate, onRefreshConfigs, editorRef, confi
     return () => window.removeEventListener('beforeunload', warn)
   }, [routingDraft, routingAutoSaving])
   const navigationTabClass = 'h-ui-control flex-none rounded-lg border-transparent bg-transparent px-3 py-2 text-sm font-semibold md:text-[17px] text-muted-foreground hover:bg-muted/50 hover:text-foreground data-[state=active]:border-transparent! data-[state=active]:bg-primary! data-[state=active]:text-primary-foreground! data-[state=active]:shadow-sm after:hidden'
-  const currentPanel = activePanel === 'backups' || activePanel === 'geofiles' || activePanel === 'autoswitch' || activePanel === 'panel' || activePanel === 'subscriptions' ? activePanel : isRunning ? currentCore === 'xray' && activePanel === 'connections' ? 'selectors' : activePanel : 'config'
+  const currentPanel = activePanel === 'dashboard' || activePanel === 'dns' || activePanel === 'diagnostics' || activePanel === 'logs' || activePanel === 'cores' || activePanel === 'backups' || activePanel === 'geofiles' || activePanel === 'autoswitch' || activePanel === 'panel' || activePanel === 'subscriptions' ? activePanel : isRunning ? currentCore === 'xray' && activePanel === 'connections' ? 'selectors' : activePanel : 'config'
+
+  const [navLayout] = useState<'top' | 'left'>(() => {
+    if (typeof window !== 'undefined') {
+      const param = new URLSearchParams(window.location.search).get('layout')
+      if (param === 'left' || param === 'top') return param
+      const saved = localStorage.getItem('xkeen-mockup-nav-layout')
+      if (saved === 'left' || saved === 'top') return saved
+    }
+    return 'left'
+  })
+
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    if (typeof window !== 'undefined') {
+      return localStorage.getItem('xkeen-mockup-sidebar-collapsed') === 'true'
+    }
+    return false
+  })
+  const [viewportWidth, setViewportWidth] = useState<number>(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1440
+  )
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+
+  useEffect(() => {
+    const onResize = () => setViewportWidth(window.innerWidth)
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
+
+  const isDrawerMode = navLayout === 'left' && viewportWidth < 900
+  const isAutoCompact = navLayout === 'left' && viewportWidth >= 900 && viewportWidth < 1200
+
+  const toggleSidebarCollapsed = useCallback(() => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev
+      try {
+        localStorage.setItem('xkeen-mockup-sidebar-collapsed', String(next))
+      } catch {
+        // ignore storage errors
+      }
+      return next
+    })
+  }, [])
+
+  const panelTitles: Record<PanelId, string> = {
+    dashboard: 'Дашборд',
+    selectors: 'Маршрутизация',
+    connections: 'Соединения',
+    subscriptions: 'Подписки',
+    autoswitch: 'Автопереключение',
+    dns: 'DNS',
+    geofiles: 'Геофайлы',
+    cores: 'Ядра и модули',
+    diagnostics: 'Диагностика',
+    logs: 'Журнал',
+    backups: 'Резервные копии',
+    panel: 'Настройки',
+    config: 'Конфигурация',
+  }
+
+  useEffect(() => {
+    window.dispatchEvent(new Event('xkeen-nav-layout-change'))
+  }, [navLayout, currentPanel])
 
   useEffect(() => {
     try {
       localStorage.setItem('xkeen-active-panel', activePanel)
       if (window.location.hash !== `#${activePanel}`) {
-        window.history.replaceState(null, '', `#${activePanel}`)
+        window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#${activePanel}`)
       }
     } catch {
       // ignore storage/history errors
@@ -984,93 +1065,305 @@ export function ConfigPanel({ onOpenTemplate, onRefreshConfigs, editorRef, confi
     <span className="text-muted-foreground text-xs" role="status">Есть неприменённые изменения</span>
   </div>)
 
+  const scrollPositionsRef = useRef<Record<string, number>>({})
+  const dirtyPanelsRef = useRef<Set<string>>(new Set())
+  const [pendingPanel, setPendingPanel] = useState<typeof activePanel | null>(null)
+
+  const setPanelDirty = useCallback((panel: string, dirty: boolean) => {
+    if (dirty) dirtyPanelsRef.current.add(panel)
+    else dirtyPanelsRef.current.delete(panel)
+  }, [])
+
+  const commitPanelChange = useCallback((panel: typeof activePanel) => {
+    scrollPositionsRef.current[currentPanel] = window.scrollY
+    setActivePanel(panel)
+    setMountedPanels((prev) => (prev.has(panel) ? prev : new Set([...prev, panel])))
+    setMobileMenuOpen(false)
+    requestAnimationFrame(() => {
+      window.scrollTo(0, scrollPositionsRef.current[panel] ?? 0)
+    })
+  }, [currentPanel])
+
+  const handlePanelChange = (value: string) => {
+    const panel = value as typeof activePanel
+    if (panel === currentPanel) {
+      setMobileMenuOpen(false)
+      return
+    }
+    if (dirtyPanelsRef.current.has(currentPanel)) {
+      setPendingPanel(panel)
+      return
+    }
+    commitPanelChange(panel)
+  }
+
+  const isCollapsedLeft = navLayout === 'left' && !isDrawerMode && (sidebarCollapsed || isAutoCompact)
+  const tabClass =
+    navLayout === 'left'
+      ? isCollapsedLeft
+        ? cn(navigationTabClass, 'w-9.5 h-9.5! justify-center! px-0! py-0!')
+        : cn(navigationTabClass, 'w-full h-[38px]! justify-start! gap-2.5 px-3! py-1.5! text-left text-base!')
+      : cn(navigationTabClass, 'px-2.5!')
+
+  const renderTab = (
+    value: PanelId,
+    label: string,
+    icon: React.ReactNode,
+    disabled?: boolean
+  ) => {
+    const trigger = (
+      <TabsTrigger value={value} className={tabClass} disabled={disabled} aria-label={label}>
+        {navLayout === 'left' && icon}
+        {!isCollapsedLeft && <span>{label}</span>}
+      </TabsTrigger>
+    )
+    if (!isCollapsedLeft) return trigger
+    return (
+      <Tooltip key={value}>
+        <TooltipTrigger render={<span className="inline-flex">{trigger}</span>} />
+        <TooltipContent side="right" className="text-sm font-medium">
+          {label}
+        </TooltipContent>
+      </Tooltip>
+    )
+  }
+
+  const navigationTabs = (
+    <Tabs
+      value={currentPanel}
+      orientation={navLayout === 'left' ? 'vertical' : 'horizontal'}
+      onValueChange={handlePanelChange}
+      className={navLayout === 'left' ? 'w-full min-w-0 flex-row! md:flex-col!' : 'min-w-0 flex-row!'}
+    >
+      <TabsList
+        aria-label="Разделы панели"
+        className={
+          navLayout === 'left'
+            ? cn(
+                'h-auto! w-full max-w-full flex-col flex-nowrap justify-start gap-0.5 bg-transparent p-0',
+                isCollapsedLeft ? 'items-center' : 'items-stretch'
+              )
+            : 'h-auto! w-fit max-w-full flex-wrap justify-start gap-0.5 bg-transparent p-0'
+        }
+      >
+        {navLayout === 'left' && !isCollapsedLeft && (
+          <div className="text-muted-foreground/75 px-3 pt-0 pb-0.5 text-xs font-semibold tracking-wider uppercase">
+            Сеть
+          </div>
+        )}
+        {renderTab('dashboard', 'Дашборд', <IconLayoutDashboard size={isCollapsedLeft ? 20 : 18} className="shrink-0 opacity-90" />)}
+        {renderTab('selectors', 'Маршрутизация', <IconRoute size={isCollapsedLeft ? 20 : 18} className="shrink-0 opacity-90" />, !isRunning)}
+        {isMihomo &&
+          renderTab('connections', 'Соединения', <IconActivityHeartbeat size={isCollapsedLeft ? 20 : 18} className="shrink-0 opacity-90" />, !isRunning)}
+        {renderTab('subscriptions', 'Подписки', <IconCloudDownload size={isCollapsedLeft ? 20 : 18} className="shrink-0 opacity-90" />)}
+        {renderTab('autoswitch', 'Автопереключение', <IconArrowsShuffle size={isCollapsedLeft ? 20 : 18} className="shrink-0 opacity-90" />)}
+        {renderTab('dns', 'DNS', <IconShieldLock size={isCollapsedLeft ? 20 : 18} className="shrink-0 opacity-90" />)}
+        {renderTab('geofiles', 'Геофайлы', <IconWorld size={isCollapsedLeft ? 20 : 18} className="shrink-0 opacity-90" />)}
+        {navLayout === 'left' && (
+          isCollapsedLeft ? (
+            <div className="border-border/60 my-1 w-full border-t" role="separator" />
+          ) : (
+            <div className="text-muted-foreground/75 border-border/50 mt-1.5 mb-0.5 border-t px-3 pt-1.5 text-xs font-semibold tracking-wider uppercase">
+              Система
+            </div>
+          )
+        )}
+        {renderTab('cores', 'Ядра и модули', <IconCpu size={isCollapsedLeft ? 20 : 18} className="shrink-0 opacity-90" />)}
+        {renderTab('diagnostics', 'Диагностика', <IconActivity size={isCollapsedLeft ? 20 : 18} className="shrink-0 opacity-90" />)}
+        {renderTab('logs', 'Журнал', <IconFileText size={isCollapsedLeft ? 20 : 18} className="shrink-0 opacity-90" />)}
+        {renderTab('backups', 'Резервные копии', <IconHistory size={isCollapsedLeft ? 20 : 18} className="shrink-0 opacity-90" />)}
+        {renderTab('panel', 'Настройки', <IconAdjustments size={isCollapsedLeft ? 20 : 18} className="shrink-0 opacity-90" />)}
+        {renderTab('config', 'Конфигурация', <IconFileCode size={isCollapsedLeft ? 20 : 18} className="shrink-0 opacity-90" />, routingAutoSaving)}
+      </TabsList>
+    </Tabs>
+  )
+
+  const headerUtilities = (
+    <div className="border-border/70 bg-input-background/70 ml-auto flex shrink-0 items-center divide-x divide-border/60 overflow-hidden rounded-lg border">
+      {isConfigsLoading || !version ? (
+        <Skeleton className="h-9 w-36 rounded-none" />
+      ) : (
+        <button
+          type="button"
+          onClick={() => handlePanelChange('cores')}
+          className="hover:bg-input-background-hover flex h-9 cursor-pointer items-center gap-1.5 px-2.5 text-sm font-medium whitespace-nowrap transition-colors"
+          title="Управление ядрами и модулями"
+        >
+          <IconCpu size={16} className="text-primary shrink-0" />
+          <span>{capitalize(currentCore)}</span>
+          {coreVersions[currentCore] && (
+            <span className="text-muted-foreground font-normal">{coreVersions[currentCore]}</span>
+          )}
+          {isOutdatedCore && (
+            <span className="relative mb-2 -ml-0.5 flex">
+              <span className="absolute inline-flex size-full animate-ping rounded-full bg-blue-400 opacity-75" />
+              <span className="relative inline-flex size-1.5 rounded-full bg-blue-500" />
+            </span>
+          )}
+        </button>
+      )}
+
+      <button
+        type="button"
+        onClick={() => setTerminalOpen(true)}
+        title="Консоль Entware"
+        aria-label="Консоль Entware"
+        className="hover:bg-input-background-hover flex h-9 cursor-pointer items-center gap-1.5 px-2.5 text-sm font-medium whitespace-nowrap transition-colors"
+      >
+        <IconTerminal2 size={16} className="text-muted-foreground shrink-0" />
+        <span className="hidden sm:inline">Консоль</span>
+      </button>
+
+      {!isConfigsLoading && version && (
+        <button
+          type="button"
+          onClick={() => setPanelReleasesOpen(true)}
+          title={`Версия и обновления панели · ${version}`}
+          aria-label="Версия и обновления панели"
+          className="hover:bg-input-background-hover flex h-9 cursor-pointer items-center gap-1.5 px-2.5 text-sm font-medium whitespace-nowrap transition-colors"
+        >
+          <IconDownload size={16} className="text-muted-foreground shrink-0" />
+          <span>v{version.replace(/^v/, '')}</span>
+        </button>
+      )}
+    </div>
+  )
+
   return (
     <TooltipProvider delayDuration={500}>
       <>
-        <div data-view={currentPanel} className="workspace flex flex-col gap-3 md:min-h-0 md:flex-1">
-          <div className="border-border bg-card flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border p-1.5">
-            <div className="min-w-0">
-              <Tabs
-                value={currentPanel}
-                onValueChange={(value) => {
-                  const panel = value as typeof activePanel
-                  setActivePanel(panel)
-                  setMountedPanels((prev) => (prev.has(panel) ? prev : new Set([...prev, panel])))
-                }}
-                className="min-w-0 flex-row!"
+        <div
+          data-view={currentPanel}
+          data-nav-layout={navLayout}
+          className={cn(
+            'workspace flex flex-col gap-3 md:min-h-0 md:flex-1',
+            navLayout === 'left' && !isDrawerMode && 'flex-row items-stretch'
+          )}
+        >
+          {/* Drawer backdrop & slide-over menu for < 900px */}
+          {isDrawerMode && mobileMenuOpen && (
+            <div className="fixed inset-0 z-50 flex">
+              <div
+                className="fixed inset-0 bg-black/60 backdrop-blur-xs"
+                onClick={() => setMobileMenuOpen(false)}
+              />
+              <aside
+                aria-label="Навигация по разделам"
+                className="border-border bg-card relative z-10 flex h-full w-[264px] max-w-[85vw] flex-col border-r p-3 shadow-2xl overflow-y-auto"
               >
-                <TabsList aria-label="Разделы панели" className="h-auto! w-fit max-w-full flex-wrap justify-start gap-0.5 bg-transparent p-0">
-                  <TabsTrigger value="selectors" className={cn(navigationTabClass, 'px-2.5!')} disabled={!isRunning}>
-                    Маршрутизация
-                  </TabsTrigger>
-                  {isMihomo && (
-                    <TabsTrigger value="connections" className={cn(navigationTabClass, 'px-2.5!')} disabled={!isRunning}>
-                      Соединения
-                    </TabsTrigger>
-                  )}
-                  <TabsTrigger value="subscriptions" className={cn(navigationTabClass, 'px-2.5!')}>
-                    Подписки
-                  </TabsTrigger>
-                  <TabsTrigger value="autoswitch" className={cn(navigationTabClass, 'px-2.5!')}>Автопереключение</TabsTrigger>
-                  <TabsTrigger value="geofiles" className={cn(navigationTabClass, 'px-2.5!')}>Геофайлы</TabsTrigger>
-                  <TabsTrigger value="backups" className={cn(navigationTabClass, 'px-2.5!')}>Резервные копии</TabsTrigger>
-                  <TabsTrigger value="panel" className={cn(navigationTabClass, 'px-2.5!')}>Управление панелью</TabsTrigger>
-                  <TabsTrigger value="config" className={cn(navigationTabClass, 'px-2.5!')} disabled={routingAutoSaving}>
-                    Конфигурация
-                  </TabsTrigger>
-                </TabsList>
-              </Tabs>
+                <div className="mb-2 flex items-center justify-between px-2">
+                  <span className="text-foreground text-base font-semibold">XKeen UI</span>
+                  <Button size="icon-sm" variant="ghost" aria-label="Закрыть меню" onClick={() => setMobileMenuOpen(false)}>
+                    <IconX size={18} />
+                  </Button>
+                </div>
+                {navigationTabs}
+              </aside>
             </div>
+          )}
 
-            <div className="border-border/70 bg-input-background/70 ml-auto flex shrink-0 items-center divide-x divide-border/60 overflow-hidden rounded-lg border">
-              {isConfigsLoading || !version ? (
-                <Skeleton className="h-9 w-36 rounded-none" />
+          {/* Fixed sidebar for >= 900px (auto-compact icons at 900–1199px, full at >= 1200px) */}
+          {navLayout === 'left' && !isDrawerMode && (
+            <aside
+              aria-label="Навигация по разделам"
+              className={cn(
+                'vertical-nav-rail border-border bg-card sticky top-3 flex h-[calc(100dvh-24px)] shrink-0 flex-col justify-between self-start rounded-xl border transition-[width] duration-200',
+                isCollapsedLeft ? 'w-[58px] p-2' : 'w-[236px] p-2.5'
+              )}
+            >
+              {navigationTabs}
+
+              <div className="border-border/60 mt-1.5 space-y-0.5 border-t pt-1.5">
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <button
+                        type="button"
+                        onClick={() => setTerminalOpen(true)}
+                        aria-label="Консоль Entware"
+                        className={cn(
+                          'text-muted-foreground hover:bg-muted/50 hover:text-foreground flex h-9.5 w-full cursor-pointer items-center rounded-lg text-base font-medium transition-colors',
+                          isCollapsedLeft ? 'justify-center px-0' : 'gap-2.5 px-3'
+                        )}
+                      >
+                        <IconTerminal2 size={isCollapsedLeft ? 20 : 18} className="shrink-0" />
+                        {!isCollapsedLeft && <span>Консоль</span>}
+                      </button>
+                    }
+                  />
+                  {isCollapsedLeft && (
+                    <TooltipContent side="right" className="text-sm font-medium">
+                      Консоль Entware
+                    </TooltipContent>
+                  )}
+                </Tooltip>
+
+                {!isAutoCompact && (
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <button
+                          type="button"
+                          onClick={toggleSidebarCollapsed}
+                          aria-label={isCollapsedLeft ? 'Развернуть боковую панель' : 'Свернуть боковую панель'}
+                          className={cn(
+                            'text-muted-foreground hover:bg-muted/50 hover:text-foreground flex h-9.5 w-full cursor-pointer items-center rounded-lg text-base font-medium transition-colors',
+                            isCollapsedLeft ? 'justify-center px-0' : 'gap-2.5 px-3'
+                          )}
+                        >
+                          {isCollapsedLeft ? (
+                            <IconLayoutSidebarLeftExpand size={20} className="shrink-0" />
+                          ) : (
+                            <>
+                              <IconLayoutSidebarLeftCollapse size={18} className="shrink-0" />
+                              <span>Свернуть</span>
+                            </>
+                          )}
+                        </button>
+                      }
+                    />
+                    {isCollapsedLeft && (
+                      <TooltipContent side="right" className="text-sm font-medium">
+                        Развернуть меню
+                      </TooltipContent>
+                    )}
+                  </Tooltip>
+                )}
+              </div>
+            </aside>
+          )}
+
+          <div className="flex min-w-0 flex-1 flex-col gap-3">
+          {(navLayout === 'top' || isDrawerMode) && (
+            <div className="border-border bg-card flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border p-1.5">
+              <div className="min-w-0">
+                {navLayout === 'top' ? (
+                  navigationTabs
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2 px-1.5 py-0.5">
+                    <Button
+                      size="icon-sm"
+                      variant="outline"
+                      aria-label="Открыть меню навигации"
+                      onClick={() => setMobileMenuOpen(true)}
+                    >
+                      <IconMenu2 size={18} />
+                    </Button>
+                    <span className="text-foreground text-base font-semibold">{panelTitles[currentPanel]}</span>
+                  </div>
+                )}
+              </div>
+
+              {navLayout === 'top' ? (
+                headerUtilities
               ) : (
-                <button
-                  type="button"
-                  onClick={() => dispatchModal({ type: 'SHOW_MODAL', modal: 'showCoreManageModal', show: true })}
-                  className="hover:bg-input-background-hover flex h-9 cursor-pointer items-center gap-1.5 px-2.5 text-sm font-medium whitespace-nowrap transition-colors"
-                  title="Управление ядрами"
-                >
-                  <IconCpu size={16} className="text-primary shrink-0" />
-                  <span>{capitalize(currentCore)}</span>
-                  {coreVersions[currentCore] && (
-                    <span className="text-muted-foreground font-normal">{coreVersions[currentCore]}</span>
-                  )}
-                  {isOutdatedCore && (
-                    <span className="relative mb-2 -ml-0.5 flex">
-                      <span className="absolute inline-flex size-full animate-ping rounded-full bg-blue-400 opacity-75" />
-                      <span className="relative inline-flex size-1.5 rounded-full bg-blue-500" />
-                    </span>
-                  )}
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={() => setTerminalOpen(true)}
-                title="Консоль Entware"
-                aria-label="Консоль Entware"
-                className="hover:bg-input-background-hover flex h-9 cursor-pointer items-center gap-1.5 px-2.5 text-sm font-medium whitespace-nowrap transition-colors"
-              >
-                <IconTerminal2 size={16} className="text-muted-foreground shrink-0" />
-                <span className="hidden sm:inline">Консоль</span>
-              </button>
-
-              {!isConfigsLoading && version && (
-                <button
-                  type="button"
-                  onClick={() => setPanelReleasesOpen(true)}
-                  title={`Версия и обновления панели · ${version}`}
-                  aria-label="Версия и обновления панели"
-                  className="hover:bg-input-background-hover flex h-9 cursor-pointer items-center gap-1.5 px-2.5 text-sm font-medium whitespace-nowrap transition-colors"
-                >
-                  <IconDownload size={16} className="text-muted-foreground shrink-0" />
-                  <span>v{version.replace(/^v/, '')}</span>
-                </button>
+                <Button size="sm" variant="outline" onClick={() => setTerminalOpen(true)}>
+                  <IconTerminal2 size={16} />
+                  Консоль
+                </Button>
               )}
             </div>
-          </div>
+          )}
 
           {((isMihomo && currentPanel === 'connections') || (xrayMigrationConfig && currentPanel === 'selectors')) && (
             <div className="flex flex-wrap items-center justify-end gap-2">
@@ -1098,12 +1391,85 @@ export function ConfigPanel({ onOpenTemplate, onRefreshConfigs, editorRef, confi
             </div>
           )}
 
-          {currentPanel === 'backups' && <LazyBoundary><BackupsModal embedded open onOpenChange={() => {}} onRefreshConfigs={refreshConfigsAndEditor} /></LazyBoundary>}
-          {currentPanel === 'subscriptions' && <LazyBoundary><UnifiedSubscriptions embedded onApplied={refreshConfigsAndEditor} /></LazyBoundary>}
-          {currentPanel === 'geofiles' && <LazyBoundary><GeoFilesPanel embedded /></LazyBoundary>}
-          {currentPanel === 'autoswitch' && <LazyBoundary><AutoSwitchPanel /></LazyBoundary>}
-          {currentPanel === 'panel' && <LazyBoundary><PanelSettingsView embedded /></LazyBoundary>}
-          <div className={cn('relative', currentPanel === 'selectors' || currentPanel === 'connections' ? 'border-border bg-card overflow-x-clip rounded-xl border p-1' : '', currentPanel !== 'config' ? '' : 'border-border bg-card flex min-h-[calc(100dvh-84px)] flex-col overflow-hidden rounded-xl border md:min-h-0 md:flex-1')}>
+          {mountedPanels.has('dashboard') && (
+            <div className={cn(currentPanel !== 'dashboard' && 'hidden')}>
+              <LazyBoundary>
+                <DashboardPanelView
+                  active={currentPanel === 'dashboard'}
+                  onOpenPanel={(panel) => handlePanelChange(panel)}
+                  onOpenTerminal={() => setTerminalOpen(true)}
+                />
+              </LazyBoundary>
+            </div>
+          )}
+          {mountedPanels.has('backups') && (
+            <div className={cn('flex flex-col md:min-h-[calc(100dvh-24px)] [&>*]:flex-1', currentPanel !== 'backups' && 'hidden')}>
+              <LazyBoundary><BackupsModal embedded open onOpenChange={() => {}} onRefreshConfigs={refreshConfigsAndEditor} /></LazyBoundary>
+            </div>
+          )}
+          {mountedPanels.has('subscriptions') && (
+            <div className={cn('flex flex-col md:min-h-[calc(100dvh-24px)] [&>*]:flex-1', currentPanel !== 'subscriptions' && 'hidden')}>
+              <LazyBoundary><UnifiedSubscriptions embedded onApplied={refreshConfigsAndEditor} /></LazyBoundary>
+            </div>
+          )}
+          {mountedPanels.has('dns') && (
+            <div className={cn(currentPanel !== 'dns' && 'hidden')}>
+              <LazyBoundary><DnsPanelView onDirty={(d) => setPanelDirty('dns', d)} /></LazyBoundary>
+            </div>
+          )}
+          {mountedPanels.has('diagnostics') && (
+            <div className={cn(currentPanel !== 'diagnostics' && 'hidden')}>
+              <LazyBoundary><DiagnosticsPanelView /></LazyBoundary>
+            </div>
+          )}
+          {mountedPanels.has('logs') && (
+            <div className={cn(currentPanel !== 'logs' && 'hidden')}>
+              <LogPanel fullHeight active={currentPanel === 'logs'} initialFile={currentCore === 'mihomo' ? 'mihomo.log' : 'error.log'} />
+            </div>
+          )}
+          {mountedPanels.has('geofiles') && (
+            <div className={cn(currentPanel !== 'geofiles' && 'hidden')}>
+              <LazyBoundary><GeoFilesPanel embedded compactCatalog={navLayout === 'left'} /></LazyBoundary>
+            </div>
+          )}
+          {mountedPanels.has('autoswitch') && (
+            <div className={cn(currentPanel !== 'autoswitch' && 'hidden')}>
+              <LazyBoundary><AutoSwitchPanel onDirty={(d) => setPanelDirty('autoswitch', d)} /></LazyBoundary>
+            </div>
+          )}
+          {mountedPanels.has('cores') && (
+            <div className={cn(currentPanel !== 'cores' && 'hidden')}>
+              <LazyBoundary>
+                <CoreManagePanelView
+                  embedded
+                  active={currentPanel === 'cores'}
+                  onSwitchCore={(core) => {
+                    void apiCall<{ success: boolean; error?: string }>('POST', 'control', { action: 'switchCore', core }).then((res) => {
+                      if (res.success) {
+                        showToast(`Ядро переключено на ${capitalize(core)}`)
+                        window.dispatchEvent(new Event('xkeen-refresh-status'))
+                        void refreshConfigsAndEditor()
+                      } else {
+                        showToast(res.error || 'Не удалось переключить ядро', 'error')
+                      }
+                    })
+                  }}
+                  onOpenSubscriptions={() => handlePanelChange('subscriptions')}
+                  onRefreshStatus={() => window.dispatchEvent(new Event('xkeen-refresh-status'))}
+                  onOpenUpdate={(core) => {
+                    dispatchModal({ type: 'SET_UPDATE_MODAL_CORE', core })
+                    dispatchModal({ type: 'SHOW_MODAL', modal: 'showUpdateModal', show: true })
+                  }}
+                />
+              </LazyBoundary>
+            </div>
+          )}
+          {mountedPanels.has('panel') && (
+            <div className={cn(currentPanel !== 'panel' && 'hidden')}>
+              <LazyBoundary><PanelSettingsView embedded /></LazyBoundary>
+            </div>
+          )}
+          <div className={cn('relative', currentPanel === 'selectors' || currentPanel === 'connections' ? 'border-border bg-card overflow-x-clip rounded-xl border p-1 md:min-h-[calc(100dvh-24px)]' : currentPanel === 'config' ? 'border-border bg-card flex min-h-[calc(100dvh-24px)] flex-col overflow-hidden rounded-xl border md:min-h-0 md:flex-1' : 'hidden')}>
             {isMihomo && (
               <>
                 {mountedPanels.has('selectors') && (
@@ -1128,7 +1494,6 @@ export function ConfigPanel({ onOpenTemplate, onRefreshConfigs, editorRef, confi
                         onReorderRoute={reorderMihomoRoute}
                         onToggleRoute={toggleMihomoRoute}
                       />
-                      <section className="m-3"><LogPanel initialFile="mihomo.log" /></section>
                     </LazyBoundary>
                     </div>
                   </div>
@@ -1147,13 +1512,12 @@ export function ConfigPanel({ onOpenTemplate, onRefreshConfigs, editorRef, confi
               </>
             )}
 
-            {currentCore === 'xray' && hasXraySelectors && xraySelectorsConfig && currentPanel === 'selectors' && (
-              <div className="flex flex-col">
+            {currentCore === 'xray' && hasXraySelectors && xraySelectorsConfig && mountedPanels.has('selectors') && (
+              <div className={cn('flex flex-col', currentPanel !== 'selectors' && 'hidden')}>
                 {deviceDraftToolbar}
                 <div className={cn('relative min-h-0 flex-1', routingSaving && 'pointer-events-none opacity-60')}>
               <LazyBoundary>
                 <XrayGlobalRoutingTable content={routingAutoPreview?.file === xraySelectorsConfig.file ? routingAutoPreview.content : routingDraft?.file === xraySelectorsConfig.file ? routingDraft.content : xraySelectorsConfig.savedContent} onChange={editGlobalRouting} onDeviceChange={editDeviceRouting} onError={message => showToast(message, 'error')} utilities={routingUtilities} />
-                <section className="m-3"><LogPanel /></section>
               </LazyBoundary>
                 </div>
               </div>
@@ -1311,6 +1675,7 @@ export function ConfigPanel({ onOpenTemplate, onRefreshConfigs, editorRef, confi
               </div>
             )}
           </div>
+          </div>
         </div>
         <BackupsModalContainer onRefreshConfigs={refreshConfigsAndEditor} />
         {panelReleasesOpen && (
@@ -1323,6 +1688,31 @@ export function ConfigPanel({ onOpenTemplate, onRefreshConfigs, editorRef, confi
             <EntwareTerminal onClose={() => setTerminalOpen(false)} />
           </LazyBoundary>
         )}
+        <AlertDialog open={pendingPanel !== null} onOpenChange={(open) => { if (!open) setPendingPanel(null) }}>
+          <AlertDialogContent size="sm">
+            <AlertDialogHeader>
+              <AlertDialogTitle>Есть несохранённые изменения</AlertDialogTitle>
+              <AlertDialogDescription>
+                В текущем разделе есть несохранённые изменения. Перейти в другой раздел без сохранения?
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <Button variant="outline" onClick={() => setPendingPanel(null)}>
+                Остаться
+              </Button>
+              <Button
+                variant="destructive"
+                onClick={() => {
+                  const target = pendingPanel
+                  setPendingPanel(null)
+                  if (target) commitPanelChange(target)
+                }}
+              >
+                Перейти
+              </Button>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </>
     </TooltipProvider>
   )
