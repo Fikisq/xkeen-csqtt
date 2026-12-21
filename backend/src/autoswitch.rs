@@ -36,15 +36,28 @@ fn now() -> u64 {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
+    rule_override_mode: String,
+    switch_scope: SwitchScope,
     enabled: bool,
     target: String,
     interval_seconds: u64,
     foreign_urls: Vec<String>,
     whitelist_urls: Vec<String>,
 }
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all="camelCase")]
+struct SwitchScope { device_rules: bool, keep_direct: bool }
+impl Default for SwitchScope {
+    fn default() -> Self {
+        // Preserve the established behaviour for existing installations.
+        Self { device_rules: true, keep_direct: false }
+    }
+}
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            rule_override_mode: "all".into(),
+            switch_scope: SwitchScope::default(),
             enabled: false,
             target: "csqtt".into(),
             interval_seconds: 60,
@@ -112,6 +125,9 @@ fn read_settings() -> Settings {
     settings
 }
 fn validate(settings: &Settings) -> Result<(), String> {
+    if !matches!(settings.rule_override_mode.as_str(), "all" | "keep-custom") {
+        return Err("Неизвестный режим переключения".into());
+    }
     if !matches!(settings.target.as_str(), "csqtt" | "wdtt-plus") {
         return Err("Выберите CSQTT или WDTT Plus".into());
     }
@@ -170,6 +186,8 @@ struct Journal {
     after: String,
     choices: BTreeMap<String, String>,
     global_bypass: bool,
+    #[serde(default)]
+    preserve_device_bypass: bool,
     at: u64,
 }
 fn journal_path(core: &str) -> String {
@@ -318,16 +336,16 @@ async fn seed(state: &AppState, settings: &Settings) -> Result<(), String> {
             return Err("Нужен roscomvpn-geosite.dat с категорией whitelist".into());
         }
         (
-            routes::xray_plan(&before, reserve_name(&core, &settings.target), false)?,
+            routes::xray_scoped(&before, reserve_name(&core, &settings.target), false, settings)?,
             BTreeMap::new(),
         )
     } else {
         let session = crate::geodata_update::MihomoReload::prepare().await?;
-        routes::mihomo_plan(
+        routes::mihomo_scoped(
             &before,
             reserve_name(&core, &settings.target),
             &live(&session).await?,
-            false,
+            false, settings,
         )?
     };
     if after != before {
@@ -365,10 +383,10 @@ async fn switch(state: &AppState, settings: &Settings) -> Result<(), String> {
     let before = std::fs::read_to_string(file(&core)).map_err(|e| e.to_string())?;
     let target = reserve_name(&core, &settings.target);
     let (after, choices) = if core == "xray" {
-        (routes::xray_plan(&before, target, true)?, BTreeMap::new())
+        (routes::xray_scoped(&before, target, true, settings)?, BTreeMap::new())
     } else {
         let session = crate::geodata_update::MihomoReload::prepare().await?;
-        routes::mihomo_plan(&before, target, &live(&session).await?, true)?
+        routes::mihomo_scoped(&before, target, &live(&session).await?, true, settings)?
     };
     let saved = Journal {
         core: core.clone(),
@@ -376,6 +394,7 @@ async fn switch(state: &AppState, settings: &Settings) -> Result<(), String> {
         before: before.clone(),
         after: after.clone(),
         choices: choices.clone(),
+        preserve_device_bypass: !settings.switch_scope.device_rules || settings.switch_scope.keep_direct,
         global_bypass: Path::new("/opt/etc/xkeen/global_direct_mihomo.flag").exists(),
         at: now(),
     };
@@ -387,13 +406,18 @@ async fn switch(state: &AppState, settings: &Settings) -> Result<(), String> {
         return Err(format!("{error}. Снимок сохранён для возврата"));
     }
     if core == "mihomo" {
-        let Json(result) = crate::device_bypass::mihomo_devices(
-            State(state.clone()),
-            Json(crate::device_bypass::MihomoDevicesRequest { ips: vec![], validate_only: false }),
-        )
-        .await;
-        let global = crate::device_bypass::set_global_direct("mihomo", false).await;
-        if result["success"] != true || global.is_err() {
+        let devices_ok = if saved.preserve_device_bypass {
+            true
+        } else {
+            let Json(result) = crate::device_bypass::mihomo_devices(
+                State(state.clone()),
+                Json(crate::device_bypass::MihomoDevicesRequest { ips: vec![], validate_only: false }),
+            ).await;
+            result["success"] == true
+        };
+        let global_ok = settings.switch_scope.keep_direct
+            || crate::device_bypass::set_global_direct("mihomo", false).await.is_ok();
+        if !devices_ok || !global_ok {
             let rollback = restore_inner(state).await;
             return Err(format!(
                 "Не удалось синхронизировать полный обход; откат {}",
@@ -407,7 +431,7 @@ async fn switch(state: &AppState, settings: &Settings) -> Result<(), String> {
     }
     crate::logger::log(
         "INFO",
-        format!("Автопереключение {core}: включён резерв {target}; RU выключено, Whitelist DIRECT включён"),
+        format!("Автопереключение {core}: включён резерв {target}; Whitelist DIRECT включён"),
     );
     Ok(())
 }
@@ -431,7 +455,7 @@ async fn restore_inner(state: &AppState) -> Result<(), String> {
         )?
     };
     apply(state, &core, &current, &content, &choices).await?;
-    if core == "mihomo" {
+    if core == "mihomo" && !saved.preserve_device_bypass {
         let mut ips = Vec::new();
         for line in content.lines() {
             if let Some(marker) = line.strip_prefix("  # xkeen-device-start ") {
@@ -456,6 +480,8 @@ async fn restore_inner(state: &AppState) -> Result<(), String> {
         if result["success"] != true {
             return Err("Прежние маршруты возвращены; обход устройств не синхронизирован, снимок сохранён".into());
         }
+    }
+    if core == "mihomo" {
         crate::device_bypass::set_global_direct("mihomo", saved.global_bypass).await?;
     }
     std::fs::remove_file(journal_path(&core)).map_err(|e| e.to_string())?;
@@ -478,7 +504,7 @@ pub async fn save_settings(State(state): State<AppState>, Json(settings): Json<S
         return Json(json!({"success":false,"error":"Проверка ещё идёт"}));
     };
     let result=async{validate(&settings)?;
-  if settings.target!=read_settings().target && ["xray","mihomo"].iter().any(|c|Path::new(&journal_path(c)).exists()){return Err("Сначала верните прежние маршруты в обоих ядрах, затем меняйте резерв".into())}
+  let old=read_settings(); if (settings.target!=old.target || settings.switch_scope!=old.switch_scope || settings.rule_override_mode!=old.rule_override_mode) && ["xray","mihomo"].iter().any(|c|Path::new(&journal_path(c)).exists()){return Err("Сначала верните прежние маршруты в обоих ядрах, затем меняйте резерв или область применения".into())}
   if settings.enabled{seed(&state,&settings).await?}
   atomic(SETTINGS,&serde_json::to_vec_pretty(&settings).map_err(|e|e.to_string())?)?;
   *status_cell().lock().await=json!({"phase":if settings.enabled{"monitoring"}else{"disabled"},"failures":0,"recoveries":0,"lastChecked":0,"foreign":[],"whitelist":[]});Ok::<_,String>(())

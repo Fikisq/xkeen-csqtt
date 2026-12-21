@@ -42,7 +42,28 @@ fn local_resource(s: &str) -> bool {
             | "fe80::/10"
     )
 }
+fn preserve_xray(rule: &Value, settings: &super::Settings) -> bool {
+    let name = rule["ruleTag"].as_str().unwrap_or("").trim_start_matches("disabled:");
+    if name == WHITE_TAG {
+        return false;
+    }
+    let device = name.starts_with("device:")
+        || rule["sourceIP"]
+            .as_array()
+            .is_some_and(|ips| ips.iter().any(|ip| ip != DISABLED));
+    (!settings.switch_scope.device_rules && device)
+        || (settings.switch_scope.keep_direct && rule["outboundTag"] == "direct")
+        || (settings.rule_override_mode == "keep-custom"
+            && !matches!(name.split('|').next(), Some("VPN" | "default"))
+            && !(device && name.ends_with(":VPN")))
+}
+
+#[cfg(test)]
 pub fn xray_plan(content: &str, target: &str, fallback: bool) -> Result<String, String> {
+    xray_scoped(content, target, fallback, &super::Settings::default())
+}
+
+pub fn xray_scoped(content: &str, target: &str, fallback: bool, settings: &super::Settings) -> Result<String, String> {
     let mut config: Value = serde_json::from_str(content).map_err(|e| e.to_string())?;
     let nodes = config["outbounds"].as_array().ok_or("Нет подключений Xray")?;
     if !nodes.iter().any(|n| n["tag"] == target) {
@@ -76,7 +97,7 @@ pub fn xray_plan(content: &str, target: &str, fallback: bool) -> Result<String, 
     {
         for rule in rules.iter_mut() {
             let node = rule["outboundTag"].as_str().unwrap_or("").to_owned();
-            if protected(&node) || blocked.contains(&node) {
+            if preserve_xray(rule, settings) || protected(&node) || blocked.contains(&node) {
                 continue;
             }
             let resources: Vec<&str> = ["domain", "ip"]
@@ -303,8 +324,15 @@ fn local_mihomo(rule: &str) -> bool {
         )
     })
 }
+#[cfg(test)]
 pub fn mihomo_plan(
     content: &str, target: &str, live: &Value, fallback: bool,
+) -> Result<(String, BTreeMap<String, String>), String> {
+    mihomo_scoped(content, target, live, fallback, &super::Settings::default())
+}
+
+pub fn mihomo_scoped(
+    content: &str, target: &str, live: &Value, fallback: bool, settings: &super::Settings,
 ) -> Result<(String, BTreeMap<String, String>), String> {
     let mut text = content.to_owned();
     let mut doc = document(&text)?;
@@ -389,6 +417,57 @@ pub fn mihomo_plan(
         .collect::<BTreeMap<_, _>>();
     chosen.insert("Whitelist".into(), "DIRECT".into());
     let policy_source = document(&text)?;
+    // A selector may be shared by excluded devices. Never change its choice in scoped mode.
+    let scoped = settings.rule_override_mode == "keep-custom"
+        || !settings.switch_scope.device_rules
+        || settings.switch_scope.keep_direct;
+    if scoped {
+        if !fallback {
+            return Ok((with_selections(&text, &chosen), chosen));
+        }
+        let mut policy = Vec::new();
+        let mut rest = Vec::new();
+        for rule in policy_source["rules"]
+            .as_vec()
+            .into_iter()
+            .flatten()
+            .filter_map(Yaml::as_str)
+        {
+            let Some((head, node, suffix)) = rule_target(rule) else {
+                continue;
+            };
+            let actual = resolved(node, live);
+            let final_rule = matches!(head, "MATCH" | "FINAL");
+            let device = head.contains("SRC-IP-") || head.contains("SRC-PORT");
+            let blocked = protected(&actual)
+                || local_mihomo(rule)
+                || live[&actual]["type"]
+                    .as_str()
+                    .is_some_and(|s| matches!(s.to_ascii_lowercase().as_str(), "reject" | "rejectdrop"));
+            if blocked && !final_rule {
+                policy.push(rule.to_owned());
+                continue;
+            }
+            if node == "Whitelist" {
+                continue;
+            }
+            let preserve = blocked
+                || (device && !settings.switch_scope.device_rules)
+                || (settings.switch_scope.keep_direct && actual.eq_ignore_ascii_case("DIRECT"))
+                || (settings.rule_override_mode == "keep-custom" && !final_rule);
+            if preserve {
+                rest.push(rule.to_owned())
+            } else if !ru_mihomo(rule) {
+                rest.push(format!("{head},{target}{suffix}"))
+            }
+        }
+        policy.push("RULE-SET,xkeen-autoswitch-whitelist,DIRECT".into());
+        if !rest.iter().any(|r| r.starts_with("MATCH,") || r.starts_with("FINAL,")) {
+            rest.push(format!("MATCH,{target}"))
+        }
+        policy.extend(rest);
+        return insert_policy(text, &policy_source, policy, chosen);
+    }
     let mut switch_groups = BTreeSet::new();
     let mut ru_groups: BTreeMap<String, Vec<bool>> = BTreeMap::new();
     if let Some(rules) = document(&text)?["rules"].as_vec() {
@@ -569,7 +648,7 @@ pub fn mihomo_plan(
         }
         patched.push(line.to_owned());
     }
-    let mut text = patched.join("\n") + "\n";
+    let text = patched.join("\n") + "\n";
     if !policy_source["sub-rules"]["xkeen-autoswitch-policy"].is_badvalue() {
         return Err("Имя xkeen-autoswitch-policy уже занято".into());
     }
@@ -594,6 +673,15 @@ pub fn mihomo_plan(
     }
     policy.push("RULE-SET,xkeen-autoswitch-whitelist,DIRECT".into());
     policy.push(format!("MATCH,{target}"));
+    insert_policy(text, &policy_source, policy, chosen)
+}
+
+fn insert_policy(
+    mut text: String, policy_source: &Yaml, policy: Vec<String>, chosen: BTreeMap<String, String>,
+) -> Result<(String, BTreeMap<String, String>), String> {
+    if !policy_source["sub-rules"]["xkeen-autoswitch-policy"].is_badvalue() {
+        return Err("Имя xkeen-autoswitch-policy уже занято".into());
+    }
     let addition = format!(
         "  xkeen-autoswitch-policy:\n{}",
         policy.iter().map(|r| format!("    - {r}\n")).collect::<String>()
@@ -832,6 +920,54 @@ mod tests {
             {"type":"field","ruleTag":"VPN","outboundTag":"direct"}
         ]}}).to_string()
     }
+    #[test]
+    fn scoped_preserves_devices_and_custom_rules() {
+        let mut settings = super::super::Settings::default();
+        settings.switch_scope.device_rules = false;
+        settings.rule_override_mode = "keep-custom".into();
+        let data = xray_scoped(&xray(), "csqtt", true, &settings).unwrap();
+        let cfg: Value = serde_json::from_str(&data).unwrap();
+        let rules = cfg["routing"]["rules"].as_array().unwrap();
+        for (tag, expected) in [
+            ("device:192.168.0.130:VPN", "direct"),
+            ("Mixed", "direct"),
+            ("VPN", "csqtt"),
+            ("Ads", "block"),
+        ] {
+            assert_eq!(
+                rules.iter().find(|r| r["ruleTag"] == tag).unwrap()["outboundTag"],
+                expected
+            );
+        }
+        settings.switch_scope.keep_direct = true;
+        let result = xray_scoped(&xray(), "csqtt", true, &settings).unwrap();
+        let cfg: Value = serde_json::from_str(&result).unwrap();
+        assert!(
+            cfg["routing"]["rules"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|r| r["outboundTag"] != "csqtt")
+        );
+    }
+
+    #[test]
+    fn scoped_mihomo_preserves_selector_and_restores() {
+        let mut settings = super::super::Settings::default();
+        settings.switch_scope.device_rules = false;
+        let src = YAML.replace("  - MATCH,VPN", "  - SRC-IP-CIDR,192.168.1.2/32,VPN\n  - MATCH,VPN");
+        let (normal, _) = mihomo_scoped(&src, "CSQTT", &live(), false, &settings).unwrap();
+        let (after, choices) = mihomo_scoped(&normal, "CSQTT", &live(), true, &settings).unwrap();
+        assert_eq!(choices["VPN"], "DIRECT");
+        let d = document(&after).unwrap();
+        let policy = d["sub-rules"]["xkeen-autoswitch-policy"].as_vec().unwrap();
+        assert!(policy.contains(&Yaml::String("SRC-IP-CIDR,192.168.1.2/32,VPN".into())));
+        assert_eq!(policy.last().unwrap().as_str(), Some("MATCH,CSQTT"));
+        let restored = restore_mihomo(&after, &normal, &after, &live(), "CSQTT").unwrap().0;
+        assert!(!restored.contains("xkeen-autoswitch-policy"));
+        assert!(restored.contains("SRC-IP-CIDR,192.168.1.2/32,VPN"));
+    }
+
     #[test]
     fn xray_narrow_whitelist_and_blocked_precede_device_catchall() {
         let normal = xray_plan(&xray(), "csqtt", false).unwrap();

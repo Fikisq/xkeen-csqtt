@@ -345,8 +345,26 @@ export function SettingsModal({ embedded = false }: { embedded?: boolean } = {})
 
   const currentTheme = settings.theme === 'oled' ? 'oled' : 'dark'
   const [startTab, setStartTab] = useState<'selectors' | 'dashboard'>('selectors')
-  const [logRetentionDays, setLogRetentionDays] = useState('7')
-  const [logMaxSizeMb, setLogMaxSizeMb] = useState('5')
+  type Limits = {days:number; maxSizeMb:number}
+  const [limits,setLimits] = useState<Limits | null>(null)
+  const [writingLimits,setWritingLimits] = useState(false)
+  useEffect(() => {
+    if (!embedded && !modals.showSettingsModal) return
+    let live = true
+    apiCall<{settings:Limits}>('GET','logs/retention').then(r=>{if(live)setLimits(r.settings)})
+      .catch(()=>{if(live)showToast('Не удалось загрузить лимиты журналов','error')})
+    return ()=>{live=false}
+  },[embedded,modals.showSettingsModal])
+  async function updateLimits(change:Partial<Limits>) {
+    if(!limits || writingLimits)return
+    setWritingLimits(true)
+    try{
+      const data=await apiCall<{success:boolean;error?:string;settings:Limits}>('PUT','logs/retention',{...limits,...change})
+      if(!data.success)throw new Error(data.error)
+      setLimits(data.settings)
+    }catch{showToast('Не удалось сохранить лимиты журналов','error')}
+    finally{setWritingLimits(false)}
+  }
 
   const generalFields = (
     <div className="divide-border/40 divide-y">
@@ -442,11 +460,11 @@ export function SettingsModal({ embedded = false }: { embedded?: boolean } = {})
       <div className="flex items-center justify-between gap-3 py-1.5">
         <div className="min-w-0">
           <div className="text-sm font-medium text-foreground">Хранение журналов</div>
-          <p className="text-muted-foreground text-xs">Автоочистка старых записей</p>
+          <p className="text-muted-foreground text-xs">Период полной очистки каждого журнала</p>
         </div>
         <select
-          value={logRetentionDays}
-          onChange={(e) => setLogRetentionDays(e.target.value)}
+          disabled={!limits || writingLimits} value={limits?.days ?? ''}
+          onChange={(e) => void updateLimits({days:Number(e.target.value)})}
           className="bg-input-background border-input h-8 rounded-md border px-2.5 text-sm"
         >
           <option value="3">3 дня</option>
@@ -458,11 +476,11 @@ export function SettingsModal({ embedded = false }: { embedded?: boolean } = {})
       <div className="flex items-center justify-between gap-3 py-1.5 last:pb-0">
         <div className="min-w-0">
           <div className="text-sm font-medium text-foreground">Лимит размера журналов</div>
-          <p className="text-muted-foreground text-xs">Максимальный вес файлов логов на диске</p>
+          <p className="text-muted-foreground text-xs">При достижении лимита файл очищается</p>
         </div>
         <select
-          value={logMaxSizeMb}
-          onChange={(e) => setLogMaxSizeMb(e.target.value)}
+          disabled={!limits || writingLimits} value={limits?.maxSizeMb ?? ''}
+          onChange={(e) => void updateLimits({maxSizeMb:Number(e.target.value)})}
           className="bg-input-background border-input h-8 rounded-md border px-2.5 text-sm"
         >
           <option value="2">2 МБ</option>

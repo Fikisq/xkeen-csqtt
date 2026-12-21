@@ -1414,7 +1414,7 @@ export function ConfigPanel({ onOpenTemplate, onRefreshConfigs, editorRef, confi
           )}
           {mountedPanels.has('dns') && (
             <div className={cn(currentPanel !== 'dns' && 'hidden')}>
-              <LazyBoundary><DnsPanelView onDirty={(d) => setPanelDirty('dns', d)} /></LazyBoundary>
+              <LazyBoundary><DnsPanelView active={currentPanel === 'dns'} onDirty={(d) => setPanelDirty('dns', d)} /></LazyBoundary>
             </div>
           )}
           {mountedPanels.has('diagnostics') && (

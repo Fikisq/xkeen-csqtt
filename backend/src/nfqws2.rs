@@ -562,8 +562,34 @@ pub async fn save_settings(State(_state): State<AppState>, Json(request): Json<S
     Json(json!({"success": true, "settings": settings_json(), "status": status_json().await, "check": check}))
 }
 
+fn engine_version(text: &str) -> Option<String> {
+    let re = regex_lite::Regex::new(r"(?i)\bv?(\d+\.\d+\.\d+(?:\.\d+)?)(?:\b|-)").ok()?;
+    Some(re.captures(text)?.get(1)?.as_str().to_owned())
+}
+
+async fn installed_version() -> Option<String> {
+    static CACHE: std::sync::OnceLock<Mutex<Option<(std::time::SystemTime,u64,Option<String>)>>> = std::sync::OnceLock::new();
+    let meta = std::fs::metadata(ENGINE).ok()?;
+    let time = meta.modified().ok()?;
+    let mut guard = CACHE.get_or_init(|| Mutex::new(None)).lock().await;
+    if let Some((stamp, size, version)) = guard.as_ref() {
+        if *stamp == time && *size == meta.len() {return version.clone();}
+    }
+    let out = tokio::time::timeout(Duration::from_secs(2), Command::new(ENGINE).arg("--version").kill_on_drop(true).output()).await.ok()?.ok()?;
+    let version = engine_version(&String::from_utf8_lossy(&out.stdout)).or_else(||engine_version(&String::from_utf8_lossy(&out.stderr)));
+    *guard = Some((time,meta.len(),version.clone()));
+    version
+}
+
+#[test]
+fn engine_banner() {
+    assert_eq!(engine_version("nfqws2 v1.0.5.2 build").as_deref(),Some("1.0.5.2"));
+    assert_eq!(engine_version("unknown"),None);
+}
+
 pub async fn status(State(_state): State<AppState>) -> Json<Value> {
     let mut status = status_json().await;
+    status["version"] = json!(installed_version().await);
     status["search"] = search::summary().await;
     Json(status)
 }

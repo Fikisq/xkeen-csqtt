@@ -1,3 +1,4 @@
+import { apiCall } from '@/lib/api'
 import { useEffect, useMemo, useState } from 'react'
 import { IconLock, IconRefresh, IconRouter, IconShieldLock, IconTrash } from '@tabler/icons-react'
 import { parse as parseJsonc } from 'jsonc-parser'
@@ -27,11 +28,11 @@ type DnsDraft = {
 }
 
 const INITIAL_DNS: DnsDraft = {
-  protectedDns: true,
+  protectedDns: false,
   provider: 'cloudflare',
   customUrl: 'https://dns.example.org/dns-query',
-  preventLeak: true,
-  splitRuDns: true,
+  preventLeak: false,
+  splitRuDns: false,
   ruDns: '77.88.8.8',
 }
 
@@ -97,7 +98,7 @@ function extractCoreDns(configs: Array<{ file: string; savedContent: string }>, 
   return { xrayDns, mihomoDns }
 }
 
-export function DnsPanel({ onDirty }: { onDirty?: (dirty: boolean) => void } = {}) {
+export function DnsPanel({ active=true, onDirty }: { active?:boolean; onDirty?: (dirty: boolean) => void } = {}) {
   const { state, showToast } = useAppContext({ includeConfigs: true })
   const [saved, setSaved] = useState<DnsDraft>(INITIAL_DNS)
   const [draft, setDraft] = useState<DnsDraft>(INITIAL_DNS)
@@ -117,17 +118,55 @@ export function DnsPanel({ onDirty }: { onDirty?: (dirty: boolean) => void } = {
   )
   const actualCoreDns = state.currentCore === 'mihomo' ? mihomoDns : xrayDns
 
-  const statusBadge = {
-    label: 'Не определено',
-    variant: 'secondary' as const,
-    hint: 'Состояние защиты DNS неизвестно',
-  }
+  type Snapshot = { success: boolean; settings: DnsDraft; systemDns: string[]; active: boolean; error?: string }
+  const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+  useEffect(() => {
+    if (!active) return
+    let live = true
+    const load = async () => {
+      try {
+        const res = await apiCall<Snapshot>('GET', 'dns/settings', undefined, {timeoutMs: 10000})
+        if (!live) return
+        if (!res.success) throw new Error(res.error || 'Нет данных DNS')
+        setSnapshot(res)
+        setSaved(res.settings); setDraft(res.settings)
+      } catch (e) {
+        if (live) { setSnapshot(null); setMessage(e instanceof Error ? e.message : 'Нет данных DNS') }
+      }
+    }
+    if (busy || isDirty) return
+    void load()
+    const timer = window.setInterval(load,30000)
+    return () => { live = false; window.clearInterval(timer) }
+  }, [active,busy,isDirty])
+  const statusBadge = !snapshot?.active
+    ? {label: snapshot ? 'Не активен' : 'Не определено', variant:'secondary' as const, hint:'Обработчик DNS панели не активен'}
+    : !saved.protectedDns
+    ? {label:'Без шифрования', variant:'secondary' as const, hint:'Открытый DNS'}
+    : {label: saved.splitRuDns || !saved.preventLeak ? 'Частично защищено' : 'Защищено', variant:'secondary' as const, hint:'IPv4, br0, порт 53. DNS приложений и IPv6 не перехватываются.'}
 
-  const handleSave = () => {
-    if (hasValidationError) return
-    setSaved(draft)
-    showToast('Настройки сохранены только в форме. DNS роутера не изменён.')
+  async function run(action: 'settings'|'flush'|'check') {
+    if (busy) return
+    setBusy(true)
+    try {
+      if (action === 'settings') {
+        const res = await apiCall<Snapshot>('PUT','dns/settings',draft,{timeoutMs:55000})
+        if (!res.success) throw new Error(res.error || 'Ошибка сохранения DNS')
+        setSnapshot(res); setSaved(res.settings); setDraft(res.settings)
+        setMessage(''); showToast('Настройки DNS сохранены')
+      } else {
+        const res = await apiCall<{success:boolean;error?:string;ms:number}>('POST','dns/'+action,action==='check'?draft:{},{timeoutMs:10000})
+        if (!res.success) throw new Error(res.error || 'Ошибка DNS')
+        setMessage(action==='check' ? `example.org · ${res.ms} мс` : 'Кэш DNS панели очищен')
+      }
+    } catch (e) {
+      const error=e instanceof Error?e.message:'Ошибка DNS'
+      setMessage(error); showToast(error,'error')
+    } finally {setBusy(false)}
   }
+  useEffect(() => {if (isDirty) setMessage('')},[draft,isDirty])
 
   return (
     <div className="flex flex-col gap-3 md:min-h-[calc(100dvh-24px)]">
@@ -142,11 +181,11 @@ export function DnsPanel({ onDirty }: { onDirty?: (dirty: boolean) => void } = {
             </Badge>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" variant="outline" disabled title="Нет доступа к DNS роутера">
+            <Button size="sm" variant="outline" disabled={busy || !snapshot || hasValidationError} onClick={() => void run('check')}>
               <IconRefresh size={14} />
               Проверить DNS
             </Button>
-            <Button size="sm" variant="outline" disabled title="Нет доступа к кэшу роутера">
+            <Button size="sm" variant="outline" disabled={busy || !snapshot?.active} onClick={() => void run('flush')}>
               <IconTrash size={14} />
               Очистить кэш
             </Button>
@@ -165,14 +204,14 @@ export function DnsPanel({ onDirty }: { onDirty?: (dirty: boolean) => void } = {
               </span>
             </div>
             <div className="text-muted-foreground mt-0.5 truncate text-xs">
-              Настроено: {saved.protectedDns ? (saved.provider === 'custom' ? saved.customUrl : savedProvider.addr) : 'Открытый DNS'}
+              Настроено: {!snapshot ? '—' : saved.protectedDns ? (saved.provider === 'custom' ? saved.customUrl : savedProvider.addr) : 'Открытый DNS'}
             </div>
           </div>
 
           <div className="bg-input-background/55 rounded-lg px-3.5 py-2.5">
             <div className="text-muted-foreground text-xs">Прямой DNS для российских сайтов</div>
             <div className="mt-1 font-mono text-sm font-medium text-foreground">
-              {saved.splitRuDns ? `${saved.ruDns} (без шифрования)` : 'Отключён (через основной)'}
+              {!snapshot ? '—' : saved.splitRuDns ? `${saved.ruDns} (без шифрования)` : 'Отключён (через основной)'}
             </div>
             <div className="text-muted-foreground mt-0.5 text-xs">
               {state.currentCore === 'xray'
@@ -182,10 +221,10 @@ export function DnsPanel({ onDirty }: { onDirty?: (dirty: boolean) => void } = {
           </div>
 
           <div className="bg-input-background/55 rounded-lg px-3.5 py-2.5">
-            <div className="text-muted-foreground text-xs">Системный WAN DNS роутера</div>
-            <div className="mt-1 font-mono text-sm font-medium text-foreground">Нет данных</div>
+            <div className="text-muted-foreground text-xs">Системный DNS роутера</div>
+            <div className="mt-1 font-mono text-sm font-medium text-foreground">{snapshot?.systemDns.join(', ') || 'Нет данных'}</div>
             <div className="text-muted-foreground mt-0.5 text-xs">
-              Проверка и очистка кэша пока недоступны
+              {message || 'Проверка выбранного DNS · example.org'}
             </div>
           </div>
         </div>
@@ -205,13 +244,13 @@ export function DnsPanel({ onDirty }: { onDirty?: (dirty: boolean) => void } = {
                 Отменить
               </Button>
             )}
-            <Button size="sm" disabled={!isDirty || hasValidationError} onClick={handleSave}>
+            <Button size="sm" disabled={!snapshot || busy || !isDirty || hasValidationError} onClick={() => void run('settings')}>
               Сохранить
             </Button>
           </div>
         </div>
 
-        <div className="divide-border/40 divide-y">
+        <div className="divide-border/40 divide-y" inert={busy || !snapshot}>
           <div className="flex flex-wrap items-center justify-between gap-3 py-2.5 first:pt-1">
             <div className="min-w-0 flex-1">
               <div className="text-sm font-medium text-foreground">Защищённый DNS (DoH / DoT)</div>
@@ -261,7 +300,7 @@ export function DnsPanel({ onDirty }: { onDirty?: (dirty: boolean) => void } = {
             <div className="min-w-0 flex-1">
               <div className="text-sm font-medium text-foreground">Защита от утечки DNS</div>
               <div className="text-muted-foreground text-xs">
-                Перехватывает открытые DNS-запросы (UDP/TCP порт 53) от устройств в локальной сети; собственный DoH/DoT в браузерах не перехватывается
+                IPv4, br0, UDP/TCP 53. Без перехвата обрабатываются только запросы к роутеру. DoH/DoT приложений не затрагиваются.
               </div>
             </div>
             <Switch
@@ -275,7 +314,7 @@ export function DnsPanel({ onDirty }: { onDirty?: (dirty: boolean) => void } = {
             <div className="min-w-0 flex-1">
               <div className="text-sm font-medium text-foreground">Российские сайты через прямой DNS</div>
               <div className="text-muted-foreground text-xs">
-                Направляет DNS-запросы к российским доменам напрямую на указанный сервер без шифрования и туннеля
+                Направляет запросы к .ru, .рф и .su напрямую на указанный сервер без шифрования и туннеля
               </div>
             </div>
             <div className="flex flex-col items-end gap-1">

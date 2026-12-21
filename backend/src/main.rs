@@ -23,6 +23,8 @@ mod geodata_update;
 mod autoswitch;
 mod logger;
 mod log_retention;
+mod metrics;
+mod dns;
 mod log_sources;
 mod latency;
 mod mihomo_latency;
@@ -530,6 +532,11 @@ async fn main() {
         .route("/api/autoswitch/restore", post(autoswitch::restore))
         .route("/api/subscription/preview", post(subscription::preview_subscription))
         .route("/api/subscriptions/meta", get(subscription_meta::get_meta).put(subscription_meta::put_meta))
+        .route("/api/dns/settings", get(dns::get).put(dns::put))
+        .route("/api/dns/check", post(dns::check))
+        .route("/api/dns/flush", post(dns::flush))
+        .route("/api/status", get(metrics::get))
+        .route("/api/logs/retention", get(log_retention::get).put(log_retention::put))
         .route("/api/system/resources", get(system_resources::get_resources))
         .route("/api/xray/subscription-refresh-check", get(xray_subscription_refresh::dry_run))
         .route("/api/xray/subscription-refresh", post(xray_subscription_refresh::refresh_now))
@@ -633,6 +640,7 @@ async fn main() {
         .unwrap_or_else(|e| report_process_error(&format!("Error listening on {}: {}", addr, e)));
     panel_update::set_port(addr.port());
     println!("{} [INFO] Listening on {}", ts(), addr);
+    dns::start();
     axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
         .await
         .unwrap_or_else(|e| report_process_error(&format!("HTTP server error: {}", e)));

@@ -92,6 +92,8 @@ export function CoreManageModal({ onSwitchCore, onOpenUpdate, onRefreshStatus, e
   const { state, showToast } = useAppContext()
   const { modals, dispatch } = useModalContext()
   const { currentCore, coreVersions, availableCores, serviceStatus } = state
+  type Metric = {memoryBytes:number; uptimeSeconds:number; cpuPercent:number}
+  const [metrics, setMetrics] = useState<Record<string, Metric>>({})
   const [controlPending, setControlPending] = useState(false)
   const [csqttStatus, setCsqttStatus] = useState<CsqttStatus | null>(null)
   const [wdttStatus, setWdttStatus] = useState<WdttStatus | null>(null)
@@ -483,6 +485,19 @@ export function CoreManageModal({ onSwitchCore, onOpenUpdate, onRefreshStatus, e
   }
 
   const isOpen = embedded ? active : modals.showCoreManageModal
+  useEffect(() => {
+    if (!isOpen) return
+    let live = true
+    const load = async () => {
+      try {
+        const data = await apiCall<{coreMetrics:Record<string,Metric>}>('GET','status',undefined,{timeoutMs:4000})
+        if (live) setMetrics(data.coreMetrics ?? {})
+      } catch { if (live) setMetrics({}) }
+    }
+    void load()
+    const timer = window.setInterval(load,5000)
+    return () => {live=false; window.clearInterval(timer)}
+  }, [isOpen])
 
   const refreshModuleSummaries = async () => {
     try {
@@ -752,6 +767,7 @@ export function CoreManageModal({ onSwitchCore, onOpenUpdate, onRefreshStatus, e
                 const isActive = currentCore === core.id
                 const isInstalled = availableCores.includes(core.id)
                 const version = coreVersions[core.id]
+                const metric = metrics[core.id]
                 const isRunningCore = isActive && serviceStatus === 'running'
                 return (
           <article key={core.id} className={cn("kit-card",isActive && "kit-current")}>
@@ -770,7 +786,7 @@ export function CoreManageModal({ onSwitchCore, onOpenUpdate, onRefreshStatus, e
                         </span>
                       </span>
                     </div>
-            <div className="kit-detail">{isInstalled ? formatVersion(version) || 'Установлено' : 'Не установлено'}</div>
+            <div className="kit-detail">{isInstalled ? formatVersion(version) || 'Установлено' : 'Не установлено'}{metric && ` · RAM ${(metric.memoryBytes / 1048576).toFixed(1)} МиБ · CPU ${metric.cpuPercent}% · ${Math.floor(metric.uptimeSeconds/3600)} ч ${Math.floor(metric.uptimeSeconds/60)%60} мин`}</div>
             <div className="kit-actions">
               {isActive && <Button size="sm" disabled={controlPending} onClick={() => void controlService(isRunningCore ? 'hardRestart' : 'start')}>{isRunningCore ? 'Перезапустить' : 'Запустить'}</Button>}
                       {isActive ? (

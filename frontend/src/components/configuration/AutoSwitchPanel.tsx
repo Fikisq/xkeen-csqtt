@@ -18,6 +18,8 @@ import { useAppActions } from '@/lib/store'
 import { cn } from '@/lib/utils'
 
 type Settings = {
+  ruleOverrideMode: 'all' | 'keep-custom'
+  switchScope: {deviceRules:boolean; keepDirect:boolean}
   enabled: boolean
   target: 'csqtt' | 'wdtt-plus'
   intervalSeconds: number
@@ -117,12 +119,6 @@ export function AutoSwitchPanel({ onDirty }: { onDirty?: (dirty: boolean) => voi
   const [customHours, setCustomHours] = useState('1')
   const [loadError, setLoadError] = useState('')
   const [actionError, setActionError] = useState('')
-  const [ruleOverrideMode, setRuleOverrideMode] = useState<'all' | 'keep-custom'>('all')
-  const [switchScope, setSwitchScope] = useState({
-    deviceRules: false,
-    keepDirect: true,
-  })
-
   const refresh = async (reset = false) => {
     const result = await apiCall<Data>('GET', 'autoswitch', undefined, { timeoutMs: 6000 })
     if (!result.success) throw new Error(result.error || 'Не удалось прочитать настройки')
@@ -204,6 +200,7 @@ export function AutoSwitchPanel({ onDirty }: { onDirty?: (dirty: boolean) => voi
     return <div className="text-muted-foreground px-3 py-5 text-sm">{loadError || 'Загрузка автопереключения…'}</div>
   }
 
+  const scope = draft.switchScope ?? { deviceRules: true, keepDirect: false }
   const enabled = data.settings.enabled
   const active = data.fallbackActive
   const phase =
@@ -676,10 +673,11 @@ export function AutoSwitchPanel({ onDirty }: { onDirty?: (dirty: boolean) => voi
             <div className="border-border bg-input-background inline-flex shrink-0 items-center gap-0.5 rounded-lg border p-0.5 text-xs">
               <button
                 type="button"
-                onClick={() => setRuleOverrideMode('all')}
+                disabled={!!busy || !draft.switchScope}
+                onClick={() => edit({ruleOverrideMode:'all'})}
                 className={cn(
                   'cursor-pointer rounded-md px-2.5 py-1.5 font-medium transition-colors',
-                  ruleOverrideMode === 'all'
+                  (draft.ruleOverrideMode ?? 'all') === 'all'
                     ? 'bg-primary text-primary-foreground shadow-sm'
                     : 'text-muted-foreground hover:text-foreground',
                 )}
@@ -688,10 +686,11 @@ export function AutoSwitchPanel({ onDirty }: { onDirty?: (dirty: boolean) => voi
               </button>
               <button
                 type="button"
-                onClick={() => setRuleOverrideMode('keep-custom')}
+                disabled={!!busy || !draft.switchScope}
+                onClick={() => edit({ruleOverrideMode:'keep-custom'})}
                 className={cn(
                   'cursor-pointer rounded-md px-2.5 py-1.5 font-medium transition-colors',
-                  ruleOverrideMode === 'keep-custom'
+                  draft.ruleOverrideMode === 'keep-custom'
                     ? 'bg-primary text-primary-foreground shadow-sm'
                     : 'text-muted-foreground hover:text-foreground',
                 )}
@@ -708,8 +707,9 @@ export function AutoSwitchPanel({ onDirty }: { onDirty?: (dirty: boolean) => voi
                 <div className="text-muted-foreground text-xs">Применять резерв к правилам выбранных устройств</div>
               </div>
               <Switch
-                checked={switchScope.deviceRules}
-                onCheckedChange={(checked) => setSwitchScope((prev) => ({ ...prev, deviceRules: checked }))}
+                disabled={!!busy || !draft.switchScope}
+                checked={scope.deviceRules}
+                onCheckedChange={(checked) => edit({switchScope:{...scope, deviceRules:checked}})}
                 aria-label="Устройства с отдельными правилами"
               />
             </div>
@@ -720,8 +720,9 @@ export function AutoSwitchPanel({ onDirty }: { onDirty?: (dirty: boolean) => voi
                 <div className="text-muted-foreground text-xs">Оставить российские домены и блок рекламы как есть</div>
               </div>
               <Switch
-                checked={switchScope.keepDirect}
-                onCheckedChange={(checked) => setSwitchScope((prev) => ({ ...prev, keepDirect: checked }))}
+                disabled={!!busy || !draft.switchScope}
+                checked={scope.keepDirect}
+                onCheckedChange={(checked) => edit({switchScope:{...scope, keepDirect:checked}})}
                 aria-label="Не трогать direct и blocked"
               />
             </div>
